@@ -44,8 +44,17 @@ export function scanScore(t, start, end) {
   if (!t.out) return IN_ONLY;
   return r1(1 - (lateOf(t, start) ? 0.2 : 0) - (earlyOf(t, end) ? 0.2 : 0));
 }
-// 这一次点名，这个人算什么（P/T/L/A，没点又没投票 → ''）
-export const markOf = (e, id, vote) => e?.marks?.[id] || (vote === 'N' ? 'L' : '');
+// 出席自动分类（2026-11-21 Ronald 定，A-20261121-3）：
+// ① 在 App 按了「不来」→ 自动算请假；后来真的扫码签到／被点名了 → 以实际出席为准（marks 优先）
+// ② 当天先留着「还没点」；过了当天午夜（马来西亚时间）还没签到、没点名、没请假 → 自动算缺席
+// ③ 手动点过的（marks 里有的）一律保留，不会被自动分类盖掉
+// ④ 只用在 AUTO_ABSENT_FROM 以后的活动，旧记录不追改（迟到/早退不受影响）
+// 这些「自动」的都是读的时候算出来的，不写进资料库，所以手动改了就是手动的为准
+export const AUTO_ABSENT_FROM = '2026-11-22';
+export const todayMY = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+export const autoAbsent = e => !!(e?.date && e.date >= AUTO_ABSENT_FROM && e.date < todayMY());
+// 这一次点名，这个人算什么（P/T/L/A，当天还没点又没投票 → ''）
+export const markOf = (e, id, vote) => e?.marks?.[id] || (vote === 'N' ? 'L' : autoAbsent(e) ? 'A' : '');
 export function scoreOf(e, id, vote) {
   if (e?.pts && id in e.pts && e.marks?.[id]) return e.pts[id];
   const k = markOf(e, id, vote);

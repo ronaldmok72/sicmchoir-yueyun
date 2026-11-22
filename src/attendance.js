@@ -5,7 +5,7 @@
 import { collection, doc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, query, where, documentId } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-firestore.js";
 import { db, getDocs, getDoc, history as recentDocs } from "./firebase.js";
 import { litDay } from "./liturgy.js";
-import { DEFAULT_TIME, slotNow, tokenOf, randomSecret, hm, PTS, markOf, scoreOf, fmtPts, OFFICIAL_FROM, OFFICIAL_TXT } from "./checkin-common.js";
+import { DEFAULT_TIME, slotNow, tokenOf, randomSecret, hm, PTS, markOf, scoreOf, fmtPts, autoAbsent, OFFICIAL_FROM, OFFICIAL_TXT } from "./checkin-common.js";
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -96,14 +96,15 @@ function renderRoll() {
   const n = x => people.filter(p => k(p) === x).length;
   const none = people.filter(p => !k(p)).length;
   const autoL = people.filter(p => !marks[p.id] && rsvp[p.id] === 'N').length;
+  const autoA = autoAbsent(e) ? people.filter(p => !marks[p.id] && rsvp[p.id] !== 'N').length : 0;   // 过了当天还没点 → 自动缺席
   const yes = Object.values(rsvp).filter(v => v === 'Y').length, no = Object.values(rsvp).filter(v => v === 'N').length;
   $('r-count').innerHTML = `<div class="flex flex-wrap gap-x-4 gap-y-1">
       <span>✅ 有到 <b>${n('P')}</b></span><span>⏰ 迟到/早退 <b>${n('T')}</b></span>
-      <span>📝 请假 <b>${n('L')}</b>${autoL ? `<span class="text-xs text-slate-400">（${autoL} 位在 App 按了不来）</span>` : ''}</span><span>❌ 缺席 <b>${n('A')}</b></span>
-      <span class="${none ? 'text-slate-500' : 'text-emerald-600'}">${none ? `还没点 <b>${none}</b> 人（不点就算缺席）` : '✓ 全部点完了'}</span>
+      <span>📝 请假 <b>${n('L')}</b>${autoL ? `<span class="text-xs text-slate-400">（${autoL} 位在 App 按了不来）</span>` : ''}</span><span>❌ 缺席 <b>${n('A')}</b>${autoA ? `<span class="text-xs text-slate-400">（${autoA} 位过了当天没点，自动算缺席）</span>` : ''}</span>
+      <span class="${none ? 'text-slate-500' : 'text-emerald-600'}">${none ? `还没点 <b>${none}</b> 人（过了当天午夜还没点，自动算缺席）` : autoA ? '✓ 这次已结算' : '✓ 全部点完了'}</span>
     </div>
     ${yes + no ? `<div class="text-xs text-slate-600 mt-1">🗳️ App 投票：🙋 说会来 <b>${yes}</b>　🙅 说不来 <b>${no}</b>（名字旁边有标）</div>` : ''}
-    <div class="text-xs text-slate-400 mt-1">点一下就存好了，再点一次同一个就取消。扫 QR 的会自动点好；在「这台弥撒」按了不来的，自动算请假。</div>
+    <div class="text-xs text-slate-400 mt-1">点一下就存好了，再点一次同一个就取消。扫 QR 的会自动点好；在「这台弥撒」按了不来的，自动算请假（后来真的到了，以实际出席为准）；过了当天午夜（马来西亚时间）还没点的，自动算缺席；手动点过的不会被盖掉。</div>
     <div class="text-[11px] text-slate-400 mt-0.5">积分：有到 1 · 迟到/早退 0.8（扫码的照实际：各扣 0.2）· 只签到没签退 0.5 · 请假 0.1 · 缺席 0</div>`;
   $('r-list').innerHTML = people.filter(p => !q || `${p.name} ${p.fullName || ''}`.toLowerCase().includes(q)).map(p => `
     <div class="flex flex-wrap items-center gap-2 px-3 py-2.5">
@@ -112,6 +113,7 @@ function renderRoll() {
         ${p.fullName && p.fullName !== p.name ? `<span class="text-xs text-slate-400 ml-1">${esc(p.fullName)}</span>` : ''}
         ${p.gone ? '<span class="text-xs text-slate-400 ml-1">不在名单了</span>' : ''}
         ${rsvp[p.id] === 'Y' ? '<span class="text-xs text-emerald-700 ml-1">🙋 说会来</span>' : rsvp[p.id] === 'N' ? `<span class="text-xs text-sky-700 ml-1">🙅 说不来${marks[p.id] ? '' : '（算请假）'}${why[p.id] ? `：${esc(why[p.id])}` : ''}</span>` : ''}
+        ${!marks[p.id] && rsvp[p.id] !== 'N' && k(p) === 'A' ? '<span class="text-xs text-red-500 ml-1">❌ 过了当天没点（自动缺席）</span>' : ''}
         ${k(p) ? `<span class="text-xs text-slate-400 ml-1">${fmtPts(scoreOf(e, p.id, rsvp[p.id]))} 分</span>` : ''}
         ${e?.times?.[p.id] ? `<div class="text-[11px] text-slate-400">📱 ${e.times[p.id].in ? `到 ${hm(e.times[p.id].in)}` : '<span class="text-amber-600">没签到</span>'}${e.times[p.id].out ? ` · 走 ${hm(e.times[p.id].out)}` : ' · <span class="text-amber-600">还没签退</span>'}</div>` : ''}
       </div>
@@ -376,7 +378,7 @@ $('s-csv').addEventListener('click', () => {
   const head = ['名字', '全名', '积分', '出席次数', '出席率%', '有到', '迟到/早退', '请假', '缺席（含没点到）', '其中没点到', ...(s.want ? [`够 ${s.want} 次`] : []),
     ...s.evs.map(e => `${e.date} ${KIND[e.kind] || ''}`)];
   const body = s.rows.concat(s.zero).map(r => [r.name, fullOf[r.id] || '', r.score, r.att, Math.round(r.att / s.evs.length * 100), r.c.P, r.c.T, r.c.L, r.c.A + r.c.none, r.c.none,
-    ...(s.want ? [r.ok ? '✅' : ''] : []), ...s.evs.map(e => { const v = votes[evKey(e)]?.[r.id], k = markOf(e, r.id, v); return k ? `${WORD[k]}${!e.marks?.[r.id] ? '（App 不来）' : ''} ${fmtPts(scoreOf(e, r.id, v))}` : '缺席（没点到） 0'; })]);
+    ...(s.want ? [r.ok ? '✅' : ''] : []), ...s.evs.map(e => { const v = votes[evKey(e)]?.[r.id], k = markOf(e, r.id, v); return k ? `${WORD[k]}${!e.marks?.[r.id] ? (k === 'L' ? '（App 不来）' : '（没点，自动缺席）') : ''} ${fmtPts(scoreOf(e, r.id, v))}` : '缺席（没点到） 0'; })]);
   const csv = '\ufeff' + [head, ...body].map(row => row.map(cell).join(',')).join('\r\n');   // 前面加 BOM，Excel 打开中文才不会乱码
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
