@@ -7,6 +7,8 @@ import { matchBlock } from './songlist-import.js';
 
 export { PROPER_KEYS as PROPER } from './mass-common.js';
 import { PROPER_KEYS as PROPER } from './mass-common.js';
+// 从别台抄歌：「这首谁指挥」（by）每台不一样，不抄
+export const bare = ({ by, ...x }) => x;
 
 // 这一场是哪个礼仪日：名称认得出来就用名称（例如手动改成「主保庆典」），不然看日期
 export function whichDay(date, title) {
@@ -23,9 +25,9 @@ export function sourcesFor(date, title, masses, library) {
     if (m.date === date || keyOfTitle(m.title) !== day.key) return;
     const ml = litDay(m.date);
     const songs = {};
-    (m.slots || []).filter(s => PROPER.includes(s.key)).forEach(s => { songs[s.key] = s.songs.map(x => ({ ...x })); });
+    (m.slots || []).filter(s => PROPER.includes(s.key)).forEach(s => { songs[s.key] = s.songs.map(x => bare(x)); });
     const extra = (m.slots || []).map((s, i) => ({ s, after: m.slots[i - 1]?.key })).filter(x => isCustom(x.s.key))
-      .map(({ s, after }) => ({ key: s.key, after, label: s.label, note: s.note, songs: s.songs.map(x => ({ ...x })) }));
+      .map(({ s, after }) => ({ key: s.key, after, label: s.label, note: s.note, songs: s.songs.map(x => bare(x)) }));
     list.push({ id: `app:${m.id}`, label: `${m.date.slice(0, 4)} ${ml.cycle}年 · ${m.title}（App）`, ly: ml.litYear, cycle: ml.cycle, rank: 1, songs, extra, note: m.note || '' });
   });
   HISTORY.forEach((h, i) => {
@@ -41,6 +43,7 @@ export function sourcesFor(date, title, masses, library) {
 }
 
 const isCustom = k => String(k).startsWith('custom_');
+
 // 同一个礼仪季、日期最接近（之前优先）的一场 App 弥撒 → 拿它的固定部分
 export function ordinaryFrom(date, season, masses) {
   const hasOrdinary = m => (m.slots || []).some(s => !PROPER.includes(s.key) && !YEAR_ROUND.includes(s.key) && !isCustom(s.key) && s.songs.length);
@@ -58,21 +61,21 @@ export function nearestMass(date, masses) {
 // 大阿门：同季那一场有就照它；没有 → 最近一场有排大阿门的（排过一次，之后每一台都会带上）
 export function amenFrom(date, ordinary, masses) {
   const got = m => (m?.slots || []).find(s => s.key === 'amen')?.songs || [];
-  if (got(ordinary).length) return got(ordinary).map(x => ({ ...x }));
+  if (got(ordinary).length) return got(ordinary).map(x => bare(x));
   const near = masses.filter(m => m.date !== date && got(m).length)
     .sort((a, b) => Math.abs(new Date(a.date) - new Date(date)) - Math.abs(new Date(b.date) - new Date(date)))[0];
-  return got(near).map(x => ({ ...x }));
+  return got(near).map(x => bare(x));
 }
 
 // 组合成完整的 slots：template 顺序；换歌部分照来源，固定部分照同季那一场；来源自己加的位置插回原本的地方
 export function buildSlots(template, source, ordinary, anyMass, amen = [], extra = source?.extra || []) {
   const songs = source ? source.songs : {};
-  const from = (m, key) => ((m?.slots || []).find(s => s.key === key)?.songs || []).map(x => ({ ...x }));
+  const from = (m, key) => ((m?.slots || []).find(s => s.key === key)?.songs || []).map(x => bare(x));
   const out = template.map(t => ({
     key: t.key, label: t.label,
-    songs: PROPER.includes(t.key) ? (songs[t.key] || []).map(x => ({ ...x }))
+    songs: PROPER.includes(t.key) ? (songs[t.key] || []).map(x => bare(x))
       : t.key === 'verse' ? []   // 福音前欢呼经文：每个主日不一样，不照同季带；空着 = 自动翻回答唱咏那页
-      : t.key === 'amen' ? amen.map(x => ({ ...x }))
+      : t.key === 'amen' ? amen.map(x => bare(x))
       : ordinary ? from(ordinary, t.key)
       : YEAR_ROUND.includes(t.key) ? from(anyMass, t.key) : [],
   }));

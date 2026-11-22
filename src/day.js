@@ -334,7 +334,7 @@ function renderSongs(isStaff) {
       ${show.map(s => `
         <div class="flex gap-3 py-2 text-sm">
           <div class="w-20 shrink-0 text-slate-500">${esc(s.label)}${s.note ? `<div class="text-[11px] leading-snug text-slate-400">${esc(s.note)}</div>` : ''}</div>
-          <div class="flex-1 min-w-0 space-y-0.5">${s.songs.map(x => `<div class="truncate">${song(x)}</div>${x.note ? `<div class="text-xs text-indigo-600">✎ ${esc(x.note)}</div>` : ''}`).join('')}</div>
+          <div class="flex-1 min-w-0 space-y-0.5">${s.songs.map(x => `<div class="truncate">${song(x)}</div>${x.note ? `<div class="text-xs text-indigo-600">✎ ${esc(x.note)}</div>` : ''}${x.by ? `<div class="text-xs text-emerald-700">🎼 ${esc(x.by)} 指挥</div>` : ''}`).join('')}</div>
         </div>`).join('')}
     </div>
     ${m.setlistName ? `<a href="/?setlist=${encodeURIComponent(m.setlistName)}" class="mt-3 block text-center rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 text-sm">🎼 打开乐谱（翻页看）</a>` : ''}`;
@@ -349,7 +349,14 @@ function renderPeople(isStaff) {
           <div class="text-[11px] text-slate-400">${l}</div>
           <div class="text-sm truncate ${du[k] ? '' : 'text-slate-300'}">${esc(du[k] || '还没排')}</div>
         </div>`).join('')}
-    </div>`;
+    </div>
+    ${byHtml(masses[date])}`;
+}
+// 练指挥：这一台另外有人指挥某几首（弥撒排歌每首歌的 🎼）
+function byHtml(m) {
+  const map = new Map();
+  (m?.slots || []).forEach(s => (s.songs || []).forEach(x => { if (x.by) map.set(x.by, [...(map.get(x.by) || []), s.label]); }));
+  return map.size ? `<div class="mt-2 text-sm rounded-lg bg-emerald-50 px-3 py-2"><span class="text-emerald-700 font-semibold">🎼 另外指挥：</span>${[...map].map(([n, l]) => `${esc(n)}（${esc([...new Set(l)].join('、'))}）`).join('、')}</div>` : '';
 }
 
 // 披肩号码：座位表这一天改过的先算，不然照团员名单

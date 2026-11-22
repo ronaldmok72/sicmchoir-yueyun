@@ -5,7 +5,7 @@ import { LIBRARY_DATA, loadLibrary } from "./library.js";
 import { bumpSongs } from "./song-cache.js";
 import { logChange } from "./changelog.js";
 import { clean, waTitle, ORDINARY, massSetOf, MASS_SETS } from "./mass-common.js";
-import { autofill, sourcesFor, litDay, suggestFor, warmHistory, PROPER, whichDay, ordinaryFrom, amenFrom } from "./autofill.js";
+import { autofill, sourcesFor, litDay, suggestFor, warmHistory, PROPER, whichDay, ordinaryFrom, amenFrom, bare } from "./autofill.js";
 import { WEDDING_ROLES, WEDDING_TIMES, timeText, findMember, roleZh } from "./weddings-common.js";
 
 const $ = id => document.getElementById(id);
@@ -210,8 +210,9 @@ function renderSlots() {
       <div class="flex items-center gap-1.5 py-1 group">
         ${s.missing
           ? `<span class="flex-1 min-w-0 truncate text-sm text-amber-600" title="曲库里还没有这首的谱：按 ＋ 选歌，在选歌框按「➕ 上传新谱」就可以换掉它">⚠ 还没有谱：${esc(s.title)}</span>`
-          : `<span class="flex-1 min-w-0"><a href="${esc(s.imageUrl)}" target="sic-view" rel="noopener" class="block truncate text-sm text-slate-800 hover:text-indigo-600" title="看乐谱">${esc(clean(s.title))}</a>${s.note ? `<span class="block text-xs text-indigo-600">✎ ${esc(s.note)}</span>` : ''}</span>`}
+          : `<span class="flex-1 min-w-0"><a href="${esc(s.imageUrl)}" target="sic-view" rel="noopener" class="block truncate text-sm text-slate-800 hover:text-indigo-600" title="看乐谱">${esc(clean(s.title))}</a>${s.note ? `<span class="block text-xs text-indigo-600">✎ ${esc(s.note)}</span>` : ''}${s.by ? `<span class="block text-xs text-emerald-700">🎼 ${esc(s.by)} 指挥</span>` : ''}</span>`}
         ${s.missing ? '' : `<button data-act="note" data-si="${si}" data-k="${k}" class="px-1.5 ${s.note ? 'text-indigo-500' : 'text-slate-300'} hover:text-indigo-600" title="这一台唱哪几段／特别歌词">✎</button>`}
+        ${s.missing ? '' : `<button data-act="by" data-si="${si}" data-k="${k}" class="px-1 text-xs ${s.by ? 'text-emerald-600' : 'text-slate-300'} hover:text-indigo-600" title="这首谁指挥（练指挥用；空着 = 照职务表）">🎼</button>`}
         ${slot.songs.length > 1 ? `<button data-act="up" data-si="${si}" data-k="${k}" class="px-1.5 text-slate-300 hover:text-slate-600 ${k === 0 ? 'invisible' : ''}" title="上移">↑</button>` : ''}
         <button data-act="rm" data-si="${si}" data-k="${k}" class="px-1.5 text-slate-300 hover:text-red-500" title="拿掉">✕</button>
       </div>`).join('');
@@ -248,6 +249,14 @@ $('slots').addEventListener('click', e => {
     const v = prompt('这首歌这一台唱哪几段／特别歌词？（例如：唱 1、3 段；圣诞节歌词）\n空白 = 不用注明', x.note || '');
     if (v === null) return;
     if (v.trim()) x.note = v.trim(); else delete x.note;
+  }
+  if (b.dataset.act === 'by') {
+    const x = slot.songs[k];
+    const main = DUTY[M.date]?.conductor;
+    const v = prompt(`「${waTitle(x.title)}」这首谁指挥？\n打名字就可以（例如 Kevin）\n空白 = 照职务表${main ? `（${main}）` : ''}`, x.by || '');
+    if (v === null) return;
+    const name = v.trim() ? (findMember(v.trim(), MEMBERS)?.name || v.trim()) : '';
+    if (name && name !== main) x.by = name; else delete x.by;
   }
   if (b.dataset.act === 'up' && k > 0) [slot.songs[k - 1], slot.songs[k]] = [slot.songs[k], slot.songs[k - 1]];
   if (b.dataset.act === 'verse-off') slot.skip = true;
@@ -441,7 +450,7 @@ $('picker-upload').addEventListener('change', async e => {
 // ───────── 起手：复制上一场／从排单导入 ─────────
 function copyFrom(prev) {
   const keep = { date: M.date, title: M.title };
-  M.slots = prev.slots.map(s => ({ ...s, songs: s.songs.map(x => ({ ...x })) }));
+  M.slots = prev.slots.map(s => ({ ...s, songs: s.songs.map(bare) }));
   Object.assign(M, keep, { manual: true, autoFrom: undefined });
   setDirty();
   renderSlots();
@@ -528,7 +537,7 @@ async function save() {
       date: M.date, title: M.title, note: M.note || '', setlistName: name,
       slots: M.slots.map(s => ({ key: s.key, label: s.label, ...(s.note ? { note: s.note } : {}), ...(s.skip ? { skip: true } : {}), songs: s.songs.map(x => x.missing
         ? { id: null, title: x.title, imageUrl: '', missing: true }
-        : { id: x.id, title: (songById(x.id) || x).title, imageUrl: (songById(x.id) || x).imageUrl, ...(x.note ? { note: x.note } : {}) }) })),
+        : { id: x.id, title: (songById(x.id) || x).title, imageUrl: (songById(x.id) || x).imageUrl, ...(x.note ? { note: x.note } : {}), ...(x.by ? { by: x.by } : {}) }) })),
       ...(isWed(M) ? {
         kind: M.kind, time: M.time,
         roles: (M.roles || []).filter(r => r.role.trim()).map(r => ({ role: r.role.trim(), name: r.name.trim() })),
@@ -610,7 +619,7 @@ $('btn-copy').addEventListener('click', async () => {
   //（礼仪曲认不出是哪一套的，照旧写出来）
   const odd = s => ORDINARY.includes(s.key) && s.songs.some(x => !massSetOf(x.title));
   M.slots.filter(s => (PROPER.includes(s.key) || !TPL[s.key] || odd(s)) && s.songs.length).forEach(s => {
-    lines.push(`${s.label}：${s.songs.map(x => waTitle(x.title) + (x.note ? `（${x.note}）` : '')).filter((t, i, a) => a.indexOf(t) === i).join(' / ')}`);
+    lines.push(`${s.label}：${s.songs.map(x => waTitle(x.title) + (x.note ? `（${x.note}）` : '') + (x.by ? `（${x.by} 指挥）` : '')).filter((t, i, a) => a.indexOf(t) === i).join(' / ')}`);
   });
   if (M.note) lines.push('', M.note);
   // 职务表有排这一场：带上谁指挥、谁答唱咏…
@@ -618,12 +627,21 @@ $('btn-copy').addEventListener('click', async () => {
     const d = DUTY[M.date] || {};
     const duty = [['conductor', '指挥'], ['cantor', '答唱咏'], ['piano', '钢琴'], ['organ', '风琴'], ['guitar', '吉他'], ['drums', '鼓手']]
       .filter(([k]) => d[k]).map(([k, l]) => `${l}：${d[k]}`);
+    const extra = byList(M.slots);
+    if (extra.length) duty.splice(d.conductor ? 1 : 0, 0, `另外指挥：${extra.join('、')}`);
     if (duty.length) lines.push('', ...duty);
   }
   const text = lines.join('\n');
   try { await navigator.clipboard.writeText(text); $('status').textContent = '✅ 已复制，可以贴到 WhatsApp'; }
   catch { prompt('复制下面这段：', text); }
 });
+
+// 这一台另外谁指挥哪一首：「Kevin（礼成咏）」
+const byList = slots => {
+  const m = new Map();
+  slots.forEach(s => s.songs.forEach(x => { if (x.by) m.set(x.by, [...(m.get(x.by) || []), s.label]); }));
+  return [...m].map(([n, l]) => `${n}（${[...new Set(l)].join('、')}）`);
+};
 
 // ───────── 读取 ─────────
 // 职务表（复制歌单文字时带上谁指挥、谁答唱咏）
@@ -791,7 +809,7 @@ function setSongs(name) {
     .sort((a, b) => Math.abs(new Date(a.date) - new Date(M.date)) - Math.abs(new Date(b.date) - new Date(M.date)))[0];
   const out = {};
   if (donor) {
-    SET_SLOTS.forEach(k => { out[k] = ((donor.slots.find(s => s.key === k)?.songs) || []).filter(x => massSetOf(x.title) === name).map(x => ({ ...x })); });
+    SET_SLOTS.forEach(k => { out[k] = ((donor.slots.find(s => s.key === k)?.songs) || []).filter(x => massSetOf(x.title) === name).map(bare); });
   } else {
     const songs = allSongs().filter(x => massSetOf(x.title) === name).sort((a, b) => clean(a.title).localeCompare(clean(b.title)));
     SET_SLOTS.forEach(k => { out[k] = []; });
@@ -922,7 +940,7 @@ function setKind(kind) {
   M.slots = templateOf(kind).map(t => {
     if (old[t.key]) return old[t.key];
     const from = kind && fixed.includes(t.key) && near?.slots.find(s => s.key === t.key);
-    return { key: t.key, label: t.label, songs: from ? from.songs.map(x => ({ ...x })) : [] };
+    return { key: t.key, label: t.label, songs: from ? from.songs.map(bare) : [] };
   });
   const at = M.slots.findIndex(s => s.key === 'recessional');
   M.slots.splice(at < 0 ? M.slots.length : at, 0, ...custom);
