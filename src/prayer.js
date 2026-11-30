@@ -37,10 +37,6 @@ async function load() {
 
 function render() {
   const has = !!(data && (data.entrance || data.collect || data.imageUrl));
-  const verse = data?.verse?.[lit.cycle] || '';
-  $('sec-verse').classList.toggle('hidden', !verse);
-  $('verse').textContent = verse;
-  $('verse-cycle').textContent = `（${lit.cycle}年）`;
   $('missing').classList.toggle('hidden', has);
   $('sec-entrance').classList.toggle('hidden', !data?.entrance);
   $('sec-collect').classList.toggle('hidden', !data?.collect);
@@ -83,8 +79,6 @@ async function openEditor() {
   f.ref.value = data?.ref || '';
   f.entrance.value = data?.entrance || '';
   f.collect.value = data?.collect || '';
-  f.verse.value = data?.verse?.[lit.cycle] || '';
-  $('ed-verse-label').textContent = `阿肋路亚经文（${lit.cycle}年；福音前欢呼中间唱的那一句）`;
   shot = null;
   $('ed-keep').checked = false;
   $('ed-keep-row').classList.add('hidden');
@@ -106,10 +100,7 @@ f.addEventListener('submit', async e => {
   e.preventDefault();
   const file = shot && $('ed-keep').checked ? shot : null;
   const next = { ref: f.ref.value.trim().replace(/^[（(]|[)）]$/g, ''), entrance: clean(f.entrance.value), collect: clean(f.collect.value) };
-  const verse = clean(f.verse.value);
-  next.verse = { ...(data?.verse || {}), [lit.cycle]: verse };
-  if (!verse) delete next.verse[lit.cycle];
-  if (!next.entrance && !next.collect && !verse && !file && !data?.imageUrl) { $('ed-err').textContent = '至少打一段，或拍一张经书'; return; }
+  if (!next.entrance && !next.collect && !file && !data?.imageUrl) { $('ed-err').textContent = '至少打一段，或拍一张经书'; return; }
   const b = $('ed-save');
   b.disabled = true; b.textContent = file ? '上传照片中…' : '保存中…';
   try {
@@ -187,7 +178,6 @@ $('ed-ai').addEventListener('change', async e => {
     if (b.ref) { f.ref.value = b.ref; }
     if (b.entrance) { f.entrance.value = b.entrance; got.push('进堂咏'); }
     if (b.collect) { f.collect.value = b.collect; got.push('集祷经'); }
-    if (b.verse) { f.verse.value = b.verse; got.push('阿肋路亚经文'); }
     $('ed-keep').checked = !got.length;
     clearInterval(tick);
     say(got.length ? `✅ 读到：${got.join('、')}（${Math.round((Date.now() - t0) / 1000)} 秒）。请对一下经书有没有错字（看不清的字会写「□」），再按保存。` : '读不到字：请拍清楚一点再试，或直接打字。照片会存起来给大家看。', got.length ? 'text-emerald-700' : 'text-amber-700');
@@ -210,13 +200,13 @@ $('btn-ahead').addEventListener('click', async () => {
     const l = litDay(d);
     let p = null;
     try { const s = await getDoc(doc(db, 'prayers', l.key)); p = s.exists() ? s.data() : SEED[l.key] || null; } catch { p = SEED[l.key] || null; }
-    const okText = !!(p && (p.entrance || p.collect || p.imageUrl)), okVerse = !!p?.verse?.[l.cycle];
+    const okText = !!(p && (p.entrance || p.collect || p.imageUrl));
     return `<a href="prayer.html?d=${d}" class="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-slate-50">
       <span class="w-12 shrink-0 text-stone-500">${dm(d)}</span>
       <span class="flex-1 min-w-0 truncate">${esc(bookName(l.key, l.name))} <span class="text-xs text-stone-400">${l.cycle}年</span></span>
-      <span class="text-xs whitespace-nowrap">${okText ? '✅' : '⚠️'} 祈祷文　${okVerse ? '✅' : '⚠️'} 阿肋路亚</span></a>`;
+      <span class="text-xs whitespace-nowrap">${okText ? '✅' : '⚠️'} 祈祷文</span></a>`;
   }));
-  box.innerHTML = rows.join('') + '<div class="px-4 py-2 text-xs text-stone-400">⚠️ 的按进去输入（可以拍经书）。输入过的以后每年（阿肋路亚：三年后）自己出来。</div>';
+  box.innerHTML = rows.join('') + '<div class="px-4 py-2 text-xs text-stone-400">⚠️ 的按进去输入（可以拍经书）。输入过的以后每年自己出来。</div>';
   box.classList.remove('hidden');
   b.disabled = false; b.textContent = '📋 接下来 8 个主日：哪些还没输入？';
 });
