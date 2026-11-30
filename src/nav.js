@@ -103,6 +103,29 @@
   // 团员名单上开了后台、这部手机还没输 PIN
   const pendingPin = gate => { try { return JSON.parse(localStorage.getItem('sicMyAreas') || '[]').some(a => !gate.can(a)); } catch { return false; } };
 
+  // 我的会议待办：有的话写在「我的资料」那一格（快到期／过期了是红字）
+  function todoLine(gate) {
+    const c = gate?.todoCount?.() || { open: 0, urgent: 0 };
+    if (!c.open) return '<span class="block text-xs text-indigo-300 truncate">我的资料、出席和分数、测验成绩</span>';
+    return `<span class="block text-xs ${c.urgent ? 'text-red-300 font-semibold' : 'text-amber-300'} truncate">📋 ${c.open} 件会议待办${c.urgent ? `（${c.urgent} 件快到期／过期）` : ''}</span>`;
+  }
+  // 菜单按钮上的红点：有会议待办快到期或过期了
+  function paintDot() {
+    const n = window.sicStaff?.todoCount?.().urgent || 0;
+    document.querySelectorAll('[data-nav-open]').forEach(b => {
+      let d = b.querySelector('[data-todo-dot]');
+      if (!n) { d?.remove(); return; }
+      if (d) return;
+      if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
+      d = document.createElement('span');
+      d.dataset.todoDot = '';
+      d.title = '有会议待办快到期';
+      d.style.cssText = 'position:absolute;top:-3px;right:-3px;width:11px;height:11px;border-radius:9999px;background:#ef4444;border:2px solid #18181b;pointer-events:none';
+      b.appendChild(d);
+    });
+  }
+  window.addEventListener('sic-todos', () => { paintDot(); if (modal && !modal.classList.contains('hidden')) render(); });
+
   function render() {
     const gate = window.sicStaff, staff = gate?.isStaff();
     const who = gate?.me();
@@ -111,7 +134,7 @@
       ? `<div class="flex items-center gap-1 mb-1">
           <a href="me.html" class="flex-1 min-w-0 flex items-center gap-3 px-3 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 no-underline">
             <span class="w-9 h-9 shrink-0 rounded-full bg-indigo-500/30 flex items-center justify-center text-lg">👤</span>
-            <span class="flex-1 min-w-0"><span class="block text-white font-semibold text-sm truncate">${esc(who.name)}</span><span class="block text-xs text-indigo-300 truncate">我的资料、出席和分数、测验成绩</span></span>
+            <span class="flex-1 min-w-0"><span class="block text-white font-semibold text-sm truncate">${esc(who.name)}</span>${todoLine(gate)}</span>
             <span class="text-zinc-500">›</span>
           </a>
           <button data-act="logout" class="shrink-0 px-2 py-2 text-xs text-zinc-500 hover:text-white">登出</button>
@@ -160,7 +183,8 @@
     document.body.appendChild(b);
   }
   document.addEventListener('click', e => { if (e.target.closest('[data-nav-open]')) open(); });
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+  const ready = () => { mount(); paintDot(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
 })();
 
 // 按 App 图标回来（manifest 的 launch_handler 用原本的窗口，不开新的）：放着超过 10 分钟 → 重新整理拿最新的；刚看过就不动

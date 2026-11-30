@@ -10,6 +10,8 @@
 //   action 'setPin'   { member, h } → 第一次设 PIN（要电话对得上、还没设过）→ { areas }
 //   后台的事：keys / saveKeys / setPhone / clearPin / setMaster / mergeSecrets / migrate（要带证明，见下面）
 //   action 'publishRoster' → 执委（执委专区）请服务器把历届执委抄一份公开版到 config/committee（大家在「🏛️ 执委团」看）
+//   会议待办：todoIndex（执委存会议后叫，重排「谁负责哪件」）／myTodos（团员拿写着自己名字的那几件）／myTodoDone（自己打勾）
+//     排好的表放 secrets/todo_index（只有这里碰得到）；团员只拿得到自己那几件，看不到会议记录内容
 //
 // 打乱过的电话、PIN、密码表都藏在 secrets（资料库规则不给任何手机读写，只有这里的服务器钥匙碰得到）：
 //   secrets/m_{团员id} = { phoneHash, pinHash, master（他的 PIN 也开最高权限）, pinFails, pinLockUntil }　secrets/access = { json: 密码表 }
@@ -175,6 +177,46 @@ async function grantor(sa, body) {
   return { v, list: String(s?.grant || '').split(',').filter(grantable), master: false };
 }
 
+// ───────── 会议待办：「谁负责」对上团员名单 ─────────
+// 「Ronald、华姐」「Kevin / Isabelle」拆开一个个对：名字、全名、中文名一样就是他；对不到再看第一个字（名单上只有一个才算）
+// 「全体执委」「大家」这种不是一个人，不对也不算错
+const TODO_PATH = 'secrets/todo_index';
+const GROUP = /全体|所有|大家|各位|每个人|执委们|组长们|各声部|全团/;
+const nz = s => String(s || '').toLowerCase().replace(/\s+/g, '');
+const latin = s => nz(String(s || '').replace(/[\u3400-\u9fff]+/g, ''));
+function matchWho(who, people) {
+  const ids = [], bad = [];
+  String(who || '').replace(/[（(][^）)]*[）)]/g, '').split(/[、,，/;；&＋+]|\s+and\s+|及|和/).map(s => s.trim()).filter(Boolean).forEach(p => {
+    if (GROUP.test(p)) return;
+    const x = nz(p);
+    let hit = people.filter(m => [m.name, m.fullName, m.cname].flatMap(v => [nz(v), latin(v)]).filter(Boolean).includes(x));
+    if (!hit.length) { const f = latin(p.split(/\s+/)[0]); hit = f ? people.filter(m => latin(String(m.name || '').split(/\s+/)[0]) === f) : []; }
+    if (hit.length === 1) ids.push(hit[0].id); else bad.push(p);
+  });
+  return { ids: [...new Set(ids)], bad };
+}
+const meetingTitle = (m, date) => m.title || (m.no ? `${date.slice(0, 4)}年第${m.no}次执委会议` : `${date.slice(0, 4)}年执委会议`);
+// 全部会议的待办排一次（读全部会议＋团员名单，只在执委存会议后做）
+async function buildTodos(sa) {
+  const [ms, ps] = await Promise.all([F.getDocs(await coll(sa, 'meetings')), F.getDocs(await coll(sa, 'members'))]);
+  const people = ps.docs.map(d => ({ id: d.id, ...d.data() }));
+  const list = [], unmatched = [];
+  ms.docs.forEach(d => {
+    const m = d.data();
+    if (['year', 'roster', 'item', 'fin'].includes(m.kind)) return;
+    const date = String(m.date || d.id).slice(0, 10);
+    (Array.isArray(m.summary?.todos) ? m.summary.todos : []).forEach((t, i) => {
+      if (!t || !String(t.t || '').trim()) return;
+      const { ids, bad } = matchWho(t.who, people);
+      if (bad.length) unmatched.push({ m: d.id, i, bad });
+      list.push({ m: d.id, i, t: String(t.t), who: String(t.who || ''), due: String(t.due || ''), done: !!t.done, title: meetingTitle(m, date), date, ids });
+    });
+  });
+  const out = { at: new Date().toISOString(), list, unmatched };
+  await F.setDoc(await ref(sa, TODO_PATH), out);
+  return out;
+}
+
 const ACTIONS = {
   async token(sa, body, res) {
     let v;
@@ -307,6 +349,40 @@ const ACTIONS = {
     const at = all.reduce((m, r) => String(r.updatedAt || '') > m ? String(r.updatedAt) : m, '');
     await F.setDoc(await ref(sa, 'config/committee'), { terms, at, n: all.length, publishedAt: new Date().toISOString() });
     return send(res, 200, { n: all.length });
+  },
+  // ── 会议待办 ──
+  // 执委存了会议（改了待办、谁负责、期限、打勾）→ 重排一次，回传对不到团员名单的名字
+  async todoIndex(sa, body, res) {
+    const v = await verify(sa, body);
+    if (!v.areas.has('committee') && !v.areas.has('access')) return send(res, 401);
+    const x = await buildTodos(sa);
+    return send(res, 200, { n: x.list.length, unmatched: x.unmatched });
+  },
+  // 团员：写着我名字的待办（还没排过就先排一次）
+  async myTodos(sa, body, res) {
+    const v = await verify(sa, body);
+    if (!v.member) return send(res, 401);
+    const x = await getDoc(sa, TODO_PATH) || await buildTodos(sa);
+    const list = (x.list || []).filter(t => (t.ids || []).includes(v.member)).map(({ ids, ...t }) => t);
+    return send(res, 200, { list, at: x.at });
+  },
+  // 团员自己打勾／取消：只能动写着自己名字的那一件；会议那边同一件一起改
+  async myTodoDone(sa, body, res) {
+    const v = await verify(sa, body);
+    if (!v.member) return send(res, 401);
+    const id = str(body.m, 100), i = Number(body.i);
+    const x = await getDoc(sa, TODO_PATH);
+    const e = id && Number.isInteger(i) ? (x?.list || []).find(t => t.m === id && Number(t.i) === i) : null;
+    if (!e || !(e.ids || []).includes(v.member)) return send(res, 403, { error: '这件不是分给你的' });
+    const r = await ref(sa, 'meetings/' + encodeURIComponent(id));
+    const d = await F.getDoc(r);
+    const todos = d.exists() ? d.data().summary?.todos : null;
+    if (!Array.isArray(todos) || !todos[i] || String(todos[i].t) !== e.t) return send(res, 409, { error: '这件刚被执委改过，请按「重新整理」再打勾' });
+    todos[i] = { ...todos[i], done: !!body.done };
+    await F.updateDoc(r, new F.FieldPath('summary', 'todos'), todos);
+    e.done = !!body.done;
+    await F.setDoc(await ref(sa, TODO_PATH), x);
+    return send(res, 200, { done: e.done });
   },
   // 弥撒曲组合（垂怜曲到羔羊颂一套）：有「弥撒排歌」的人可以存／删，存在 config/massSets（资料库规则不用改）
   // op = put（同名就换掉）／del；两个人同时改也不会互相盖掉：每次先读最新的再改一套

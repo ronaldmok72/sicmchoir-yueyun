@@ -18,7 +18,7 @@ const AGENDA = ['开会祷', '核准上次会议记录', '上次会议待办跟�
 let MEETINGS = [];          // 新的在前
 let tab = 'list', openId = null, editing = null;
 let year = 'all', q = '';
-let todoShow = 'open', todoWho = '';
+let todoShow = 'open', todoWho = null;   // todoWho：'' = 每个人，'__me' = 只看我的，null = 还没选（有分给我的就先看我的）
 let reportYear = null;
 let YEARS = {};             // '2026' → 那一年的活动表
 let PEOPLE = {};            // 团员id → { name, cname, noCname }（出席打卡、各人汇报显示中文名）
@@ -114,7 +114,33 @@ async function load() {
   FIN = docs.filter(d => d.kind === 'fin');
   MEETINGS = docs.filter(d => !['year', 'roster', 'item', 'fin'].includes(d.kind)).map(norm).sort((a, b) => b.date.localeCompare(a.date));
   syncPublic().catch(err => console.warn('执委团公开版', err));
+  if (lsGet('sicTodoSig') !== todoSig()) reindex(true);
 }
+
+// ───────── 每个人的「我的会议待办」─────────
+// 存了会议（改了待办、谁负责、期限、打勾）→ 请登录服务重排一次「谁负责哪件」，团员在「我的资料」、菜单才看得到自己的
+// 「谁负责」对不到团员名单的名字，服务器会回传，这里标 ⚠️ 请改
+const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 没关系 */ } };
+let UNMATCHED = lsGet('sicTodoBad') || {};
+const todoSig = () => JSON.stringify(MEETINGS.map(m => [m.id, m.title, m.no, m.date, m.summary.todos.map(t => [t.t, t.who, t.due, !!t.done])]));
+let reidxT = null;
+function reindex(now) {
+  clearTimeout(reidxT);
+  reidxT = setTimeout(async () => {
+    try {
+      const { status, j } = await window.sicStaff.staffCall('todoIndex', {});
+      if (status !== 200) return;
+      UNMATCHED = Object.fromEntries((j.unmatched || []).map(u => [`${u.m}#${u.i}`, u.bad]));
+      lsSet('sicTodoBad', UNMATCHED);
+      lsSet('sicTodoSig', todoSig());
+      await window.sicStaff.myTodos?.(0).catch(() => null);
+      if (!editing && !aiMode && !yearEditing && (tab === 'todo' || openId)) render();
+    } catch (err) { console.warn('待办重排', err); }
+  }, now ? 0 : 1500);
+}
+// 这部手机的人被分到哪几件（「只看我的」用）
+const mineKeys = () => new Set((window.sicStaff?.myTodosCached?.()?.list || []).map(t => `${t.m}#${t.i}`));
 // 历届执委的公开版（config/committee，大家在「🏛️ 执委团」看得到，只有届、岗位、名字）
 // 执委打开这页时对一下：公开版跟不上（有人改了、补了、还原了、导入了）→ 请登录服务重新抄一份
 async function syncPublic(force) {
@@ -385,6 +411,7 @@ function todoLine(t, m, i, showFrom = false) {
           ${t.due ? `<span class="${late ? 'text-red-600 font-semibold' : ''}">⏰ ${md(t.due)}前${late ? '（过期了）' : ''}</span>` : ''}
           ${showFrom ? `<span>来自 ${esc(titleOf(m))}（${md(m.date)}）</span>` : ''}
         </div>
+        ${UNMATCHED[`${m.id}#${i}`]?.length ? `<div class="mt-0.5 text-xs text-amber-700">⚠️「${esc(UNMATCHED[`${m.id}#${i}`].join('、'))}」对不到团员名单：按「修改」把名字改成名单上的（打字时会跳出来选），他才看得到这件待办</div>` : ''}
       </div>
     </label>`;
 }
@@ -393,8 +420,10 @@ function todoLine(t, m, i, showFrom = false) {
 function renderTodos() {
   const all = asc().flatMap(m => m.summary.todos.map((t, i) => ({ t, i, m })));
   const whos = [...new Set(all.flatMap(o => String(o.t.who || '').split(/[、,，/&＋+]/).map(s => s.trim()).filter(Boolean)))].sort();
+  const mine = mineKeys();
+  if (todoWho === null) todoWho = all.some(o => !o.t.done && mine.has(`${o.m.id}#${o.i}`)) ? '__me' : '';
   const list = all.filter(o => (todoShow === 'all' || (todoShow === 'open' ? !o.t.done : o.t.done))
-    && (!todoWho || String(o.t.who || '').includes(todoWho)))
+    && (!todoWho || (todoWho === '__me' ? mine.has(`${o.m.id}#${o.i}`) : String(o.t.who || '').includes(todoWho))))
     .sort((a, b) => (a.t.due || '9999').localeCompare(b.t.due || '9999') || b.m.date.localeCompare(a.m.date));
   const n = { open: all.filter(o => !o.t.done).length, done: all.filter(o => o.t.done).length, all: all.length };
   const chip = (v, label, on, attr) => `<button ${attr}="${esc(v)}" class="shrink-0 px-3 py-1 rounded-full text-xs font-medium border ${on ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200'}">${esc(label)}</button>`;
@@ -402,7 +431,7 @@ function renderTodos() {
     <div class="flex gap-1.5 overflow-x-auto no-scrollbar mb-2">
       ${chip('open', `还没做完 ${n.open}`, todoShow === 'open', 'data-show')}${chip('done', `做完了 ${n.done}`, todoShow === 'done', 'data-show')}${chip('all', `全部 ${n.all}`, todoShow === 'all', 'data-show')}
     </div>
-    ${whos.length ? `<div class="flex gap-1.5 overflow-x-auto no-scrollbar mb-3">${chip('', '每个人', !todoWho, 'data-who')}${whos.map(w => chip(w, w, todoWho === w, 'data-who')).join('')}</div>` : ''}
+    ${whos.length ? `<div class="flex gap-1.5 overflow-x-auto no-scrollbar mb-3">${chip('', '每个人', !todoWho, 'data-who')}${mine.size ? chip('__me', '👤 只看我的', todoWho === '__me', 'data-who') : ''}${whos.map(w => chip(w, w, todoWho === w, 'data-who')).join('')}</div>` : ''}
     <div class="space-y-1.5">${list.map(o => todoLine(o.t, o.m, o.i, true)).join('')
       || `<div class="text-sm text-slate-400 text-center py-10">${all.length ? '没有' : '还没有待办。在每场会议的「重点」里加，这里就会全部列出来。'}</div>`}</div>`;
 }
@@ -542,7 +571,7 @@ const todoRow = (t = {}) => `
   <div class="todo-row flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-slate-50 border border-slate-200">
     <input type="checkbox" class="r-done h-4 w-4" title="做完了" ${t.done ? 'checked' : ''}>
     <input class="r-t flex-1 min-w-[10rem] border border-slate-300 rounded-lg px-2 py-1.5 text-sm" placeholder="要做什么" value="${esc(t.t)}">
-    <input class="r-who flex-1 min-w-[5rem] sm:flex-none sm:w-28 border border-slate-300 rounded-lg px-2 py-1.5 text-sm" placeholder="谁负责" value="${esc(t.who)}">
+    <input class="r-who flex-1 min-w-[5rem] sm:flex-none sm:w-28 border border-slate-300 rounded-lg px-2 py-1.5 text-sm" list="who-list" placeholder="谁负责" value="${esc(t.who)}">
     <input type="date" class="r-due w-36 border border-slate-300 rounded-lg px-2 py-1.5 text-sm" title="几时之前" value="${esc(t.due)}">
     <button type="button" data-rm class="px-2 text-slate-400 hover:text-red-500" title="拿掉">✕</button>
   </div>`;
@@ -644,6 +673,7 @@ function renderEdit() {
           <div id="f-reports" class="space-y-1.5">${m.summary.reports.map(reportRow).join('')}</div>
           <button type="button" data-act="add-report" class="mt-1.5 text-sm text-indigo-700 hover:underline">＋ 加一项进展</button>
           <datalist id="topic-list">${topics.map(t => `<option value="${esc(t)}">`).join('')}</datalist>
+          <datalist id="who-list">${[...new Set(Object.values(PEOPLE).flatMap(p => [p.name, p.cname]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')).map(n => `<option value="${esc(n)}">`).join('')}</datalist>
         </div>
         <label class="block"><div class="text-xs text-slate-500 mb-0.5">年度活动表：哪个月办了（或定好要办）什么活动。一行一项，开头写月份</div>
           <textarea id="f-events" rows="${Math.max(3, m.summary.events.length + 1)}" class="${inp}" placeholder="5月 天使团参与侍奉母亲节弥撒&#10;12月 圣诞报佳音 Cantata&#10;2027年1月 台马交流会（明年的就写年份）">${esc(m.summary.events.join('\n'))}</textarea>
@@ -704,6 +734,7 @@ async function submit() {
     await addToYears(m, old && byId(old));
   } catch (err) { btn.disabled = false; btn.textContent = '保存'; return fail(err); }
   MEETINGS = MEETINGS.filter(x => x.id !== old && x.id !== id).concat(norm({ ...m, id })).sort((a, b) => b.date.localeCompare(a.date));
+  reindex();
   go('list', id);
 }
 
@@ -909,6 +940,7 @@ view.addEventListener('change', async e => {
   if (!t) return;
   t.done = c.checked;
   try { await save(m.id, m); } catch (err) { t.done = !c.checked; c.checked = t.done; return fail(err); }
+  reindex();
   render();
 });
 
@@ -958,6 +990,7 @@ view.addEventListener('click', async e => {
       if (!confirm(`确定删掉「${titleOf(editing)}」？删了就找不回来（除非你有下载备份）。`)) return;
       try { await window.sicStaff.withAuth(() => deleteDoc(doc(db, COLL, editing.id))); } catch (err) { return fail(err); }
       MEETINGS = MEETINGS.filter(x => x.id !== editing.id);
+      reindex();
       return go('list');
     }
     case 'copy-sum': {

@@ -189,7 +189,7 @@
   // 登出：这部手机什么都不记得了（是谁、PIN、输过的后台密码），锁全部锁回去
   function logout() {
     try {
-      localStorage.removeItem(ME_KEY); localStorage.removeItem('sicMyName'); localStorage.removeItem(KEY); localStorage.removeItem('sicTicket'); localStorage.removeItem('sicMyAreas');
+      localStorage.removeItem(ME_KEY); localStorage.removeItem('sicMyName'); localStorage.removeItem(KEY); localStorage.removeItem('sicTicket'); localStorage.removeItem('sicMyAreas'); localStorage.removeItem('sicMyTodos');
     } catch { /* 没关系 */ }
     document.cookie = 'sicMe=; Path=/; Max-Age=0; Secure; SameSite=Lax';   // 保持登录的 cookie 也拿掉
     queueAuth();
@@ -349,6 +349,29 @@
   const CLOUD_HIDE = 'sicCloudHide';
   const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 没关系 */ } };
+  // ───────── 我的会议待办 ─────────
+  // 登录服务只给写着我名字的那几件；这部手机记 6 小时（菜单红点、我的资料、执委专区「只看我的」都用这份）
+  const TODO_KEY = 'sicMyTodos';
+  const myTodosCached = () => { const c = lsGet(TODO_KEY), m = me(); return c && m && c.member === m.id ? c : null; };
+  async function myTodos(maxAge = 6 * 3600e3) {
+    const m = me();
+    if (!m?.ph) return null;
+    const c = myTodosCached();
+    if (c && Date.now() - c.at < maxAge) return c;
+    const { status, j } = await staffCall('myTodos', {});
+    if (status !== 200) return c;
+    const v = { at: Date.now(), member: m.id, list: j.list || [] };
+    lsSet(TODO_KEY, v);
+    window.dispatchEvent(new Event('sic-todos'));
+    return v;
+  }
+  // 还没做完几件、几件快到期（3 天内）或过期了
+  const isoDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  function todoCount() {
+    const open = (myTodosCached()?.list || []).filter(t => !t.done);
+    const soon = isoDay(new Date(Date.now() + 3 * 864e5));
+    return { open: open.length, urgent: open.filter(t => t.due && t.due <= soon).length };
+  }
   async function cloudUsage(fresh) {
     const c = lsGet(CLOUD_KEY);
     if (!fresh && c && Date.now() - c.at < 6 * 3600e3) return c.u;
@@ -430,7 +453,8 @@
 
   window.sicStaff = { AREAS, ALL, can, isStaff: () => can(), isMaster, unlock, tryPassword, refresh, forget, hash, staffCall, loggedIn, askLogin,
     cloudUsage, cloudBanner, idToken, syncAuth, ensureAuth, withAuth, driveUrl: DRIVE_URL, driveCall,
-    me, findByPhone, phoneHash, normPhone, setMe, memberUnlock, memberSetPin, logout, listMembers, register, memberById, syncMe };
+    me, findByPhone, phoneHash, normPhone, setMe, memberUnlock, memberSetPin, logout, listMembers, register, memberById, syncMe,
+    myTodos, myTodosCached, todoCount };
 
   try { localStorage.removeItem('sicStaff'); } catch { /* 旧的「输过 sic」记录不再用 */ }
 
@@ -450,6 +474,8 @@
   const tag = document.currentScript;
   const need = tag && tag.hasAttribute('data-require') ? (tag.getAttribute('data-require') || '') : null;
   syncMe();
+  // 登录了的：背景拿一次「我的会议待办」（6 小时内拿过就不再问服务器）
+  if (loggedIn()) setTimeout(() => myTodos().catch(() => { /* 没网络就算了 */ }), 1500);
   cloudWatch();
   driveWatch();
   queueAuth();

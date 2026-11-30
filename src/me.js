@@ -40,7 +40,101 @@ async function load() {
   renderMerge().catch(x => console.error(x));
   renderAttendance().catch(x => { console.error(x); $('my-att-list').textContent = '读不到出席记录。'; });
   renderQuiz().catch(x => console.error(x));
+  renderTodos(10 * 60e3);
 }
+
+// ───────── 我的会议待办（执委会议分给我的）─────────
+// 只看得到写着自己名字的那几件；做完自己打勾，执委专区那边同一件一起打勾
+const isoDay = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const addDay = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return isoDay(new Date(y, m - 1, d + n)); };
+const mdTxt = iso => iso ? `${+iso.slice(5, 7)}月${+iso.slice(8, 10)}日` : '';
+const plainT = s => String(s || '').replace(/\*\*/g, '');
+let TODOS = [];
+async function renderTodos(maxAge) {
+  const box = $('my-todos');
+  let c = null;
+  try { c = await gate.myTodos(maxAge); } catch { c = gate.myTodosCached(); }
+  TODOS = c?.list || [];
+  box.classList.toggle('hidden', !TODOS.length);
+  if (!TODOS.length) return;
+  const today = isoDay();
+  const open = TODOS.filter(t => !t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+  const done = TODOS.filter(t => t.done);
+  const line = t => {
+    const k = TODOS.indexOf(t);
+    const left = t.due ? Math.round((Date.parse(t.due) - Date.parse(today)) / 864e5) : null;
+    const late = !t.done && left !== null && left < 0, near = !t.done && left !== null && left >= 0 && left <= 3;
+    const tag = !t.due ? '' : late ? `🔴 ${mdTxt(t.due)}前（过期了）` : near ? `🟡 ${mdTxt(t.due)}前（${left ? `还有 ${left} 天` : '今天到期'}）` : `⏰ ${mdTxt(t.due)}前`;
+    return `
+      <div class="flex items-start gap-2.5 rounded-xl px-3 py-2 ${near ? 'bg-amber-500/10 border border-amber-500/30' : late ? '' : 'bg-white/5'}" ${late ? 'style="background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.35)"' : ''}>
+        <input type="checkbox" data-todo="${k}" class="mt-1 h-4 w-4 shrink-0" ${t.done ? 'checked' : ''}>
+        <div class="min-w-0 flex-1">
+          <div class="text-sm ${t.done ? 'line-through text-zinc-500' : 'text-white'}">${esc(plainT(t.t))}</div>
+          <div class="mt-0.5 flex flex-wrap gap-x-2 text-xs text-zinc-400">
+            ${tag ? `<span class="${late ? 'text-red-400 font-semibold' : near ? 'text-amber-300 font-semibold' : ''}">${tag}</span>` : ''}
+            ${t.who ? `<span>👤 ${esc(t.who)}</span>` : ''}
+            <span>来自 ${esc(t.title)}（${mdTxt(t.date)}）</span>
+          </div>
+          ${!t.done && t.due && left >= 0 ? `<button type="button" data-cal="${k}" class="mt-1 text-xs text-indigo-300 hover:text-white">📅 加进手机日历（${left >= 1 ? '前一天早上提醒' : '今天早上'}）</button>` : ''}
+        </div>
+      </div>`;
+  };
+  box.innerHTML = `
+    <div class="flex items-center gap-2">
+      <div class="flex-1 font-semibold text-white">📋 我的会议待办</div>
+      <button type="button" data-todo-reload class="text-xs text-zinc-500 hover:text-white">↻ 重新整理</button>
+    </div>
+    <div class="text-[11px] text-zinc-500">执委会议分给你的事。做完了自己打勾，执委专区那边也会一起打勾。</div>
+    ${open.length ? `<div class="space-y-1.5">${open.map(line).join('')}</div>` : '<div class="text-sm text-emerald-400">全部做完了 ✅</div>'}
+    ${done.length ? `<details class="pt-1"><summary class="text-xs text-zinc-500 cursor-pointer">做完了 ${done.length} 件</summary><div class="mt-1.5 space-y-1.5">${done.map(line).join('')}</div></details>` : ''}`;
+}
+
+// 加进日历：iPhone／Mac 下载一个日历档（自带前一天早上 9 点提醒）；其他手机开 Google 日历（前一天早上 9 点的提醒事项）
+const isApple = () => /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
+const ymd8 = iso => iso.replace(/-/g, '');
+function addToCalendar(t) {
+  const text = plainT(t.t), title = `乐韵待办到期：${text}`, note = `来自 ${t.title}（${mdTxt(t.date)}）`;
+  if (isApple()) {
+    const e = s => String(s).replace(/\\/g, '\\\\').replace(/[,;]/g, m => '\\' + m).replace(/\n/g, '\\n');
+    const now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SIC Yueyun//Todo//ZH', 'BEGIN:VEVENT',
+      `UID:${t.m}-${t.i}@sicmchoir-yueyun`, `DTSTAMP:${now}`,
+      `DTSTART;VALUE=DATE:${ymd8(t.due)}`, `DTEND;VALUE=DATE:${ymd8(addDay(t.due, 1))}`,
+      `SUMMARY:${e(title)}`, `DESCRIPTION:${e(note)}`,
+      'BEGIN:VALARM', 'TRIGGER:-PT15H', 'ACTION:DISPLAY', `DESCRIPTION:${e('明天到期：' + text)}`, 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
+    if (!/iPad|iPhone|iPod/.test(navigator.userAgent)) a.download = 'yueyun-todo.ics';   // iPhone 不加：直接跳出「加入日历」
+    document.body.appendChild(a); a.click(); a.remove();
+    return;
+  }
+  const day = t.due > isoDay() ? addDay(t.due, -1) : t.due;
+  const u = new URL('https://calendar.google.com/calendar/render');
+  u.searchParams.set('action', 'TEMPLATE');
+  u.searchParams.set('text', day === t.due ? `⏰ 今天到期：${text}` : `⏰ 明天到期：${text}`);
+  u.searchParams.set('dates', `${ymd8(day)}T090000/${ymd8(day)}T091500`);
+  u.searchParams.set('ctz', 'Asia/Kuala_Lumpur');
+  u.searchParams.set('details', `${note}\n乐韵 App → 我的资料 → 我的会议待办`);
+  window.open(u.toString(), 'sic-view');
+}
+
+$('my-todos').addEventListener('click', e => {
+  if (e.target.closest('[data-todo-reload]')) { renderTodos(0); return; }
+  const b = e.target.closest('[data-cal]');
+  if (b) addToCalendar(TODOS[+b.dataset.cal]);
+});
+$('my-todos').addEventListener('change', async e => {
+  const c = e.target.closest('[data-todo]');
+  const t = c && TODOS[+c.dataset.todo];
+  if (!t) return;
+  c.disabled = true;
+  try {
+    const { status, j } = await gate.staffCall('myTodoDone', { m: t.m, i: t.i, done: c.checked });
+    if (status !== 200) alert(j.error || '没改到，请再试一次。');
+  } catch { alert('连不上，检查一下网络再试。'); }
+  renderTodos(0);
+});
 
 function fillForm() {
   f.name.value = me.name;
