@@ -23,15 +23,11 @@ const md = date => `${Number(date.slice(8))}/${Number(date.slice(5, 7))}`;
 const week = date => '日一二三四五六'[new Date(date + 'T12:00').getDay()];
 
 // Google Sheet 11/10/2026 那一次（第一次导入用）
-const SEED = {
-  date: '2026-10-11', cols: 5, rows: [
-    ['Janet', 'Isabelle', 'Angeline', 'Emily', 'Natalie'],
-    ['Joyce', 'SiauTing', 'Pauline', 'Teresa', 'Margaret'],
-    ['Rosalind', 'Joseph', 'Shawn', 'Frank', 'Francis'],
-    ['Kevin', 'Jasper', 'Thomas', 'Dominic', 'Lucas'],
-    ['Theresa', '咏薇', 'Jessie', 'Anne', 'Timothy'],
-  ],
-};
+// 座位预设已移除：真实座位在资料库（Firestore seatings）。要从零重建，
+// 用 Drive「每晚完整备份」的 JSON 恢复，不要把名字写回这个公开 repo。
+const SEED = { date: '', cols: 5, rows: [] };
+const SEED_EMPTY_HINT = '<div class="font-semibold text-indigo-900">座位表还是空的</div>'
+  + '<div class="text-indigo-800">座位表已改由资料库维护。要从零重建，请用 Drive「每晚完整备份」恢复；平时用「照上一次排」就好。</div>';
 
 // 台前的职务：新排的时候自动放进台前那一排
 const STAGE = [['conductor', '指挥'], ['piano', '钢琴'], ['organ', '风琴'], ['guitar', '吉他'], ['drums', '鼓手']];
@@ -93,7 +89,8 @@ async function load() {
   D = Object.fromEntries(ds.docs.map(d => [d.id, d.data()]));
   S = Object.fromEntries(ss.docs.map(d => [d.id, d.data()]));
   $('status').textContent = '';
-  $('seed-box').classList.toggle('hidden', Object.keys(S).length > 0);
+  if (Object.keys(S).length > 0) $('seed-box').classList.add('hidden');
+  else if (!SEED.rows.length) $('seed-box').innerHTML = SEED_EMPTY_HINT; // 没有预设：说明去哪恢复，不留死按钮
   renderDates();
   openDate($('date').value);
 }
@@ -840,6 +837,7 @@ $('btn-copy').addEventListener('click', async () => {
 // ───────── 第一次导入 ─────────
 $('btn-seed').addEventListener('click', async () => {
   if (Object.keys(S).length) return;
+  if (!SEED.rows.length) return; // 没有预设就不做事
   $('btn-seed').disabled = true;
   const seats = {};
   SEED.rows.forEach((row, r) => row.forEach((n, c) => { if (n) seats[`${r}-${c}`] = n; }));
