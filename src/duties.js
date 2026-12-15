@@ -4,6 +4,8 @@ import { collection, doc, setDoc, writeBatch } from "https://www.gstatic.com/fir
 import { db, getDocs, history as recentDocs } from "./firebase.js";
 import { litDay, tidyTitle } from "./liturgy.js";
 import { DUTY_SEED } from "./duties-seed.js";
+const SEED_EMPTY_HINT = '<div class="font-semibold text-indigo-900">职务表还是空的</div>'
+  + '<div class="text-indigo-800">职务表已改由资料库维护。要从零重建，请用 Drive「每晚完整备份」恢复。</div>';
 import { timeText, roleZh } from "./weddings-common.js";
 
 const $ = id => document.getElementById(id);
@@ -92,7 +94,8 @@ function stats() {
 
 // ───────── 画面 ─────────
 function render() {
-  $('seed-box').classList.toggle('hidden', Object.keys(D).length > 0);
+  if (Object.keys(D).length > 0) $('seed-box').classList.add('hidden');
+  else if (!DUTY_SEED.length) $('seed-box').innerHTML = SEED_EMPTY_HINT; // 没有预设：说明去哪恢复，不留死按钮
   $('seed-count').textContent = DUTY_SEED.length;
   const list = dates();
   const weds = Object.values(W).filter(w => $('range').value === 'year' ? w.date.startsWith(YEAR) : w.date >= TODAY);
@@ -308,6 +311,7 @@ $('btn-copy').addEventListener('click', async () => {
 // ───────── 第一次导入 ─────────
 $('btn-seed').addEventListener('click', async () => {
   if (Object.keys(D).length) return;
+  if (!DUTY_SEED.length) return; // 没有预设就不做事
   $('btn-seed').disabled = true;
   $('btn-seed').textContent = '导入中…';
   const now = new Date().toISOString();

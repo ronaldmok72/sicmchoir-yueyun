@@ -3,6 +3,8 @@
 import { collection, doc, setDoc, addDoc, deleteDoc, writeBatch } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-firestore.js";
 import { db, RESULTS, getDocs } from "./firebase.js";
 import { SEED } from "./members-seed.js";
+const SEED_EMPTY_HINT = '<div class="font-semibold text-indigo-900">名单还是空的</div>'
+  + '<div class="text-indigo-800">名单已改由资料库维护。要从零重建，请用 Drive「每晚完整备份」恢复。</div>';
 import { VOICES, VOICE_NAME, VOICE_SHORT, genderOf, genderFromVoice, normVoice } from "./people.js";
 import { renameEverywhere, mergeMembers, lookAlikes, suggestName, doPending } from "./members-common.js";
 
@@ -49,7 +51,8 @@ function quizFor(m) {
 
 // ───────── 画面 ─────────
 function render() {
-  $('seed-box').classList.toggle('hidden', members.length > 0);
+  if (members.length > 0) $('seed-box').classList.add('hidden');
+  else if (!SEED.length) $('seed-box').innerHTML = SEED_EMPTY_HINT; // 没有预设：说明去哪恢复，不留死按钮
   $('seed-count').textContent = SEED.length;
   renderSummary();
   renderDupBox();
@@ -333,6 +336,7 @@ $('edit-delete').addEventListener('click', async () => {
 // ───────── 第一次导入 ─────────
 $('btn-seed').addEventListener('click', async () => {
   if (members.length) return;
+  if (!SEED.length) return; // 没有预设就不做事
   $('btn-seed').disabled = true;
   $('btn-seed').textContent = '导入中…';
   const now = new Date().toISOString();
