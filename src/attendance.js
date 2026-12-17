@@ -6,6 +6,7 @@ import { collection, doc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot,
 import { db, getDocs, getDoc, history as recentDocs } from "./firebase.js";
 import { litDay } from "./liturgy.js";
 import { DEFAULT_TIME, slotNow, tokenOf, randomSecret, hm, PTS, markOf, scoreOf, fmtPts, autoAbsent, OFFICIAL_FROM, OFFICIAL_TXT } from "./checkin-common.js";
+import { buildSessions, tally, markIn, KIND_TXT, SCOPE_PTS } from "./attendance-scope.js";
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -30,6 +31,7 @@ let adjusted = {};           // 这台弥撒页调整过的星期四／六练歌
 let extras = {};             // 这台弥撒页加的特别练习：rsvp/{日期}_other = { label, start, end }
 let why = {};                // 这次点名：团员id → 请假原因（leave_reasons/{点名id}_{团员id}）
 let votes = {};              // 点名id → 投票 { 团员id: 'Y'|'N' }（rsvp/{日期_种类}，按「不来」= 请假）
+let rsvpAll = {};            // 点名id → rsvp 整份（off／extra 用来看这一场有没有练习）
 let need = 7;                // 每 3 个月要出席几次
 let unsub = null;
 
@@ -53,6 +55,7 @@ async function load() {
     recentDocs('attendance'),
     getDoc(doc(db, 'config', 'attendance')).catch(() => null),
     recentDocs('rsvp').then(q => {
+      rsvpAll = Object.fromEntries(q.docs.map(d => [d.id, d.data()]));
       votes = Object.fromEntries(q.docs.map(d => [d.id, d.data().votes || {}]));
       extras = Object.fromEntries(q.docs.filter(d => d.data().extra).map(d => [d.id, d.data()]));
       adjusted = Object.fromEntries(q.docs.filter(d => d.data().off || (d.data().start && !d.data().extra)).map(d => [d.id, d.data()]));
@@ -260,6 +263,9 @@ $('qr-close').addEventListener('click', closeQr);
 window.addEventListener('resize', () => { if (qrTimer) { qrObj = null; lastSlot = null; drawQr(); } });
 
 // ---------- 出席率 ----------
+// 口径（2026-12-16 Ronald 定，写在 attendance-scope.js）：
+//   算弥撒 + 练歌；有点名的场次以点名为准，没被点到名的人算进分母、当缺席；
+//   没有点名的场次（弥撒一向只按「会来／不来」）以投票为准；一场记录都没有的不算进分母，另外列出来提醒补点名。
 // 每一段时间：from–to，要几个「3 个月」（算要出席几次）
 function periods() {
   const now = new Date();
@@ -271,8 +277,8 @@ function periods() {
     { key: 'r3', label: '最近 3 个月', from: back(3), to: TODAY, q: 1 },
     { key: 'r12', label: '最近 12 个月', from: back(12), to: TODAY, q: 4 },
   ];
-  // 有点名记录的每一季
-  const qs = new Set(Object.values(events).filter(e => e.date).map(e => `${e.date.slice(0, 4)}-${Math.floor((+e.date.slice(5, 7) - 1) / 3) + 1}`));
+  // 有点名或有人投票的每一季
+  const qs = new Set([...Object.values(events), ...Object.values(rsvpAll)].filter(e => e?.date).map(e => `${e.date.slice(0, 4)}-${Math.floor((+e.date.slice(5, 7) - 1) / 3) + 1}`));
   qs.add(`${now.getFullYear()}-${Math.floor(now.getMonth() / 3) + 1}`);
   [...qs].sort().reverse().forEach(k => {
     const [y, n] = k.split('-').map(Number);
@@ -294,61 +300,57 @@ function renderPeriods() {
 let lastStats = null;
 function renderStats() {
   const p = periods().find(x => x.key === $('s-period').value) || periods()[0];
-  const kind = $('s-kind').value;
-  const evs = Object.values(events).filter(e => e.date >= p.from && e.date <= p.to && (!kind || e.kind === kind)).sort((a, b) => a.date.localeCompare(b.date));
+  const kind = 'practice';   // 2026-12-16 20:27 Ronald：只算练歌，弥撒不用算
+  const { sessions, skipped, cancelled, pending } = buildSessions({ events, votes, rsvp: rsvpAll, from: p.from, to: p.to, today: TODAY, kind });
   const want = p.q ? need * p.q : 0;
-  const ids = new Set(members.map(m => m.id));
-  evs.forEach(e => Object.keys(e.marks || {}).forEach(id => ids.add(id)));
-  const rows = [...ids].map(id => {
-    const c = { P: 0, T: 0, L: 0, A: 0, none: 0 };
-    let score = 0;
-    evs.forEach(e => {
-      const v = votes[evKey(e)]?.[id];
-      const k = markOf(e, id, v);
-      k ? c[k]++ : c.none++;
-      score += scoreOf(e, id, v);
-    });
-    score = Math.round(score * 10) / 10;
-    const att = c.P + c.T;
-    return { id, name: nameOf[id] || '（已离团）', gone: !members.some(m => m.id === id), c, att, score, ok: want ? score >= want : null };
-  }).filter(r => !r.gone || r.att + r.c.L + r.c.A);
+  const active = new Set(members.map(m => m.id));
+  const ids = new Set(active);
+  sessions.forEach(s => Object.keys(s.ev?.marks || {}).forEach(id => ids.add(id)));
+  const rows = tally(sessions, [...ids], nameOf, active)
+    .map(r => ({ ...r, ok: want ? r.score >= want : null }))
+    .filter(r => !r.gone || r.att + r.c.L + r.c.A);
   // 出席最多的排最前面（看谁最活跃）；一次都没出席的收在最后一行
   rows.sort((a, b) => b.score - a.score || b.att - a.att || a.name.localeCompare(b.name, 'zh'));
   const came = rows.filter(r => r.att), zero = rows.filter(r => !r.att);
   const okN = rows.filter(r => r.ok).length;
-  const first = Object.values(events).map(e => e.date).sort()[0];
-  const pct = r => Math.round(r.att / evs.length * 100);
-  const top = came.filter(r => r.score === came[0]?.score).map(r => r.name);
+  const top = came.length ? came.filter(r => r.score === came[0].score).map(r => r.name) : [];
   const rank = r => came.findIndex(x => x.score === r.score) + 1;   // 一样多分的同一名
+  const nRoll = sessions.filter(s => s.rolled).length;
+  const onlyVote = sessions.filter(s => !s.rolled);   // 只有投票、没点名的练歌场次
+  const first = sessions[0]?.date;
 
-  $('s-head').innerHTML = !evs.length
-    ? '<div class="text-slate-500">这段时间还没有点名记录。</div>'
-    : `<div class="font-semibold text-base">🏆 积分最高${came.length ? `（${fmtPts(came[0].score)} 分${came[0].score === evs.length ? '，全勤' : ''}）` : ''}：${top.map(esc).join('、') || '—'}</div>
-       <div class="text-slate-600">这段时间点了 <b>${evs.length}</b> 次名（${dm(evs[0].date)}–${dm(evs.at(-1).date)}），<b>${came.length}</b> 人有来过。</div>
-       ${want ? `<div class="text-slate-600">${okN ? `✅ <b>${okN}</b> 人已经够 ${want} 次。` : ''}${p.q >= 4 ? `一年积分 <b>${want}</b> 分就可以提名、晋升` : `这段时间要 <b>${want}</b> 分`}（每 3 个月 ${need} 分，会一直累积上去）。</div>` : ''}
+  $('s-head').innerHTML = !sessions.length
+    ? '<div class="text-slate-500">这段时间还没有该算的场次。</div>'
+    : `<div class="font-semibold text-base">🏆 积分最高${came.length ? `（${fmtPts(came[0].score)} 分${came[0].score === sessions.length ? '，全勤' : ''}）` : ''}：${top.map(esc).join('、') || '—'}</div>
+       <div class="text-slate-600">这段时间算 <b>${sessions.length}</b> 场练歌${nRoll < sessions.length ? `（${nRoll} 场有点名，${sessions.length - nRoll} 场只有投票）` : '（都有点名）'}，<b>${came.length}</b> 人有来过。</div>
+       ${want ? `<div class="text-slate-600">${okN ? `✅ <b>${okN}</b> 人已经够 ${want} 分。` : ''}${p.q >= 4 ? `一年积分 <b>${want}</b> 分就可以提名、晋升` : `这段时间要 <b>${want}</b> 分`}（每 3 个月 ${need} 分，会一直累积上去）。</div>` : ''}
+       <div class="text-xs text-slate-500">口径：只算练歌（弥撒不算）；点了名没被点到的人算进分母、当缺席（按了不来算请假）；只有投票没点名的场次按 App 的「会来／不来」算（会来=出席、不来=请假、没投=缺席）；取消的场次不算。</div>
+       ${onlyVote.length ? `<div class="text-xs text-amber-700">⚠️ 这几场只有投票、没有点名，按会来／不来算：${onlyVote.map(s => dm(s.date)).join('、')}</div>` : ''}
+       ${pending.length ? `<div class="text-xs text-slate-400">⏳ 今天（${pending.map(s => dm(s.date)).join('、')}）还没点名，明天才算。</div>` : ''}
+       ${cancelled.length ? `<div class="text-xs text-amber-700">⚠️ 已取消，不算：${cancelled.map(s => `${dm(s.date)} ${esc(s.why || '已取消')}`).join('、')}</div>` : ''}
+       ${skipped.length ? `<div class="text-xs text-amber-700">⚠️ 这几场没有点名也没有投票，没算进分母：${skipped.map(s => `${dm(s.date)} ${esc(s.title || KIND_TXT[s.kind])}`).join('、')}（补了点名就会算进来）</div>` : ''}
        <div class="text-xs text-slate-400">积分：完整出席 1 · 迟到、早退各扣 0.2 · 只签到没签退 0.5 · 请假 0.1（在 App 按不来也算）· 缺席 0</div>
-       ${first && first > p.from && p.key !== 'all' ? `<div class="text-xs text-slate-400">点名记录从 ${dm(first)} 才开始，之前纸上的没算进来，次数会慢慢累积。</div>` : ''}`;
+       ${first && first > p.from && p.key !== 'all' ? `<div class="text-xs text-slate-400">记录从 ${dm(first)} 才开始，之前的没算进来，次数会慢慢累积。</div>` : ''}`;
   if (TODAY < OFFICIAL_FROM) $('s-head').insertAdjacentHTML('afterbegin', `<div class="rounded-lg bg-amber-50 border border-amber-200 text-amber-800 px-2.5 py-1.5 text-xs">🧪 试行中：出席率 ${OFFICIAL_TXT}起正式计算，现在的数字只供参考，不作准。</div>`);
 
-  $('s-list').innerHTML = evs.length ? came.map(r => `
+  $('s-list').innerHTML = sessions.length ? came.map(r => `
     <div class="flex items-center gap-3 px-3.5 py-2.5">
       <div class="w-6 shrink-0 text-center text-xs ${rank(r) <= 3 ? 'font-semibold text-amber-600' : 'text-slate-400'}">${rank(r)}</div>
       <div class="flex-1 min-w-0">
         <div class="font-semibold">${esc(r.name)}${r.ok ? ' <span class="text-xs font-normal text-emerald-600">✅ 够 ' + want + ' 分</span>' : ''}${r.gone ? ' <span class="text-xs font-normal text-slate-400">不在名单了</span>' : ''}</div>
         ${want ? `<div class="mt-1 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full ${r.ok ? 'bg-emerald-500' : 'bg-indigo-400'}" style="width:${Math.min(100, r.score / want * 100)}%"></div></div>` : ''}
-        <div class="text-xs text-slate-500 mt-0.5">出席 ${r.att} 次${r.c.T ? `（迟到/早退 ${r.c.T}）` : ''} · 请假 ${r.c.L} · 缺席 ${r.c.A + r.c.none}${r.c.none ? `（其中 ${r.c.none} 次没点到）` : ''}</div>
+        <div class="text-xs text-slate-500 mt-0.5">出席 ${r.att} 次${r.c.T ? `（迟到/早退 ${r.c.T}）` : ''} · 请假 ${r.c.L} · 缺席 ${r.c.A}${r.c.miss ? `（${r.c.miss} 次点了名没点到）` : ''}</div>
       </div>
       <div class="text-right shrink-0">
         <div class="font-semibold">${fmtPts(r.score)}${want ? `<span class="text-xs font-normal text-slate-400"> / ${want}</span>` : ''} 分</div>
-        <div class="text-xs text-slate-400">出席 ${pct(r)}%</div>
+        <div class="text-xs text-slate-400">出席 ${r.pct}%</div>
       </div>
     </div>`).join('') + (zero.length ? `
     <div class="px-3.5 py-2.5 text-xs text-slate-400 leading-relaxed">这段时间还没出席记录（${zero.length} 位）：${zero.map(r => esc(r.name)).join('、')}</div>` : '') : '';
-  lastStats = { p, evs, rows: came, zero, want, kind };
+  lastStats = { p, sessions, skipped, cancelled, rows: came, zero, want, kind };
 }
 
 $('s-period').addEventListener('change', renderStats);
-$('s-kind').addEventListener('change', renderStats);
 $('s-need').addEventListener('change', async () => {
   const v = Math.round(+$('s-need').value);
   if (!(v >= 1)) { $('s-need').value = need; return; }
@@ -358,31 +360,43 @@ $('s-need').addEventListener('change', async () => {
   catch (err) { console.error(err); toast('❌ 没存到', true); }
 });
 
+// 这一场这个人怎么算的（CSV 每一格用）
+const WORD = { P: '有到', T: '迟到/早退', L: '请假', A: '缺席' };
+function cellOf(r, s) {
+  const k = markIn(s, r.id);
+  const marked = !!s.ev?.marks?.[r.id];
+  const v = s.votes?.[r.id];
+  const note = marked ? '' : s.rolled ? '（点了名没点到）' : v === 'Y' ? '（App 会来）' : v === 'N' ? '（App 不来）' : '（没投票）';
+  const sc = marked && s.ev?.pts && r.id in s.ev.pts ? s.ev.pts[r.id] : SCOPE_PTS[k];
+  return `${WORD[k]}${note} ${fmtPts(sc)}`;
+}
+
 $('s-copy').addEventListener('click', async () => {
-  const s = lastStats; if (!s?.evs.length) return;
-  const kindTxt = s.kind ? `只算${KIND[s.kind]}，` : '';
-  let t = `📊 *乐韵歌咏团出席率*\n${s.p.label}（${dm(s.evs[0].date)}–${dm(s.evs.at(-1).date)}），${kindTxt}点名 ${s.evs.length} 次`;
+  const s = lastStats; if (!s?.sessions.length) return;
+  let t = `📊 *乐韵歌咏团出席率（只算练歌）*\n${s.p.label}（${dm(s.sessions[0].date)}–${dm(s.sessions.at(-1).date)}），算 ${s.sessions.length} 场`;
   if (TODAY < OFFICIAL_FROM) t += `\n（试行中，${OFFICIAL_TXT}起正式计算，现在的数字不作准）`;
-  t += `\n\n🏆 积分（出席次数）：\n${s.rows.map(r => `${s.rows.findIndex(x => x.score === r.score) + 1}. ${r.name} ${fmtPts(r.score)} 分（${r.att} 次）${r.ok ? ' ✅' : ''}`).join('\n')}`;
+  t += `\n\n🏆 积分（出席次数）：\n${s.rows.map(r => `${s.rows.findIndex(x => x.score === r.score) + 1}. ${r.name} ${fmtPts(r.score)} 分（${r.att}/${r.sessions.length}，${r.pct}%）${r.ok ? ' ✅' : ''}`).join('\n')}`;
   if (s.want) t += `\n\n✅ = 已经够 ${s.want} 分${s.p.q >= 4 ? '（一年 ' + s.want + ' 分可以提名、晋升）' : ''}`;
-  t += `\n\n积分：完整出席 1｜迟到、早退各扣 0.2｜只签到没签退 0.5｜请假 0.1｜缺席 0`;
+  t += `\n\n口径：只算练歌｜点了名没点到算缺席｜只有投票的场次按 App 会来／不来算｜取消的场次不算`;
+  t += `\n积分：完整出席 1｜迟到、早退各扣 0.2｜只签到没签退 0.5｜请假 0.1｜缺席 0`;
   try { await navigator.clipboard.writeText(t); toast('✓ 复制了，去 WhatsApp 贴上'); }
   catch { prompt('复制这段：', t); }
 });
 
-// 下载 CSV（Excel、Google Sheet 都打得开）：一人一行，前面是总数，后面每一次点名一格
+// 下载 CSV（Excel、Google Sheet 都打得开）：一人一行，前面是总数，后面每一场一格
 $('s-csv').addEventListener('click', () => {
-  const s = lastStats; if (!s?.evs.length) return;
-  const WORD = { P: '有到', T: '迟到/早退', L: '请假', A: '缺席' };
+  const s = lastStats; if (!s?.sessions.length) return;
   const cell = v => { const t = String(v ?? ''); return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  const head = ['名字', '全名', '积分', '出席次数', '出席率%', '有到', '迟到/早退', '请假', '缺席（含没点到）', '其中没点到', ...(s.want ? [`够 ${s.want} 次`] : []),
-    ...s.evs.map(e => `${e.date} ${KIND[e.kind] || ''}`)];
-  const body = s.rows.concat(s.zero).map(r => [r.name, fullOf[r.id] || '', r.score, r.att, Math.round(r.att / s.evs.length * 100), r.c.P, r.c.T, r.c.L, r.c.A + r.c.none, r.c.none,
-    ...(s.want ? [r.ok ? '✅' : ''] : []), ...s.evs.map(e => { const v = votes[evKey(e)]?.[r.id], k = markOf(e, r.id, v); return k ? `${WORD[k]}${!e.marks?.[r.id] ? (k === 'L' ? '（App 不来）' : '（没点，自动缺席）') : ''} ${fmtPts(scoreOf(e, r.id, v))}` : '缺席（没点到） 0'; })]);
+  const head = ['名字', '全名', '积分', '出席次数', '出席率%', '有到', '迟到/早退', '请假', '缺席', '其中点了名没点到', ...(s.want ? [`够 ${s.want} 次`] : []),
+    ...s.sessions.map(e => `${e.date} ${KIND_TXT[e.kind] || ''}${e.rolled ? '' : '（没点名）'}`)];
+  const body = s.rows.concat(s.zero).map(r => [r.name, fullOf[r.id] || '', r.score, r.att, r.pct, r.c.P, r.c.T, r.c.L, r.c.A, r.c.miss,
+    ...(s.want ? [r.ok ? '✅' : ''] : []), ...s.sessions.map(e => cellOf(r, e))]);
+  if (s.cancelled?.length) body.push([`⚠️ 已取消，不算：${s.cancelled.map(e => `${e.date} ${KIND_TXT[e.kind] || ''}（${e.why || '已取消'}）`).join('；')}`]);
+  if (s.skipped.length) body.push([`⚠️ 没算进分母（没有点名也没有投票）：${s.skipped.map(e => `${e.date} ${KIND_TXT[e.kind] || ''}`).join('；')}`]);
   const csv = '\ufeff' + [head, ...body].map(row => row.map(cell).join(',')).join('\r\n');   // 前面加 BOM，Excel 打开中文才不会乱码
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = `乐韵出席_${s.evs[0].date}_到_${s.evs.at(-1).date}${s.kind ? '_' + KIND[s.kind] : ''}.csv`;
+  a.download = `乐韵出席_${s.sessions[0].date}_到_${s.sessions.at(-1).date}${s.kind ? '_' + KIND_TXT[s.kind] : ''}.csv`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   toast('✓ 下载了，用 Excel 或 Google Sheet 打开');

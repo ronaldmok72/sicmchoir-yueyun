@@ -3,7 +3,8 @@
 import { collection, doc, updateDoc, query, where, documentId } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-firestore.js";
 import { db, getDocs, getDoc, history, RESULTS } from "./firebase.js";
 import { renameEverywhere, mergeMembers, lookAlikes } from "./members-common.js";
-import { markOf, scoreOf, fmtPts, OFFICIAL_FROM } from "./checkin-common.js";
+import { fmtPts, OFFICIAL_FROM } from "./checkin-common.js";
+import { buildSessions, tally } from "./attendance-scope.js";
 import { VOICE_NAME, normVoice } from "./people.js";
 
 const $ = id => document.getElementById(id);
@@ -171,30 +172,36 @@ function editing(on) {
 $('btn-edit').addEventListener('click', () => editing(true));
 $('btn-cancel').addEventListener('click', () => { fillForm(); f.phone.value = ''; $('phone-box').classList.add('hidden'); editing(false); });
 
-// 我的出席：今年，再按季看；跟点名页同一套算法
+// 我的出席：今年，再按季看；跟点名页同一套口径（只算练歌；没被点到名算缺席）
 async function renderAttendance() {
   const now = new Date(), y = now.getFullYear(), today = `${y}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const since = c => history(c).catch(() => ({ docs: [] }));   // 旧的用手机记着的，最近 45 天读最新
   const [at, rv, cfg] = await Promise.all([since('attendance'), since('rsvp'), getDoc(doc(db, 'config', 'attendance')).catch(() => null)]);
-  const votes = Object.fromEntries(rv.docs.map(d => [d.id, d.data().votes || {}]));
+  const rsvp = Object.fromEntries(rv.docs.map(d => [d.id, d.data()]));
+  const votes = Object.fromEntries(Object.entries(rsvp).map(([id, r]) => [id, r.votes || {}]));
+  const events = Object.fromEntries(at.docs.map(d => [d.id, d.data()]));
   // 2027-01-01 起正式算，之前试行的不算进去
   const official = today >= OFFICIAL_FROM;
   if (official) $('my-att-note')?.remove();
-  const evs = at.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => e.date && e.date >= `${y}-01-01` && e.date <= today && (!official || e.date >= OFFICIAL_FROM));
   const need = cfg?.data?.()?.need || 7;
-  const line = (label, list, want) => {
-    const c = { P: 0, T: 0, L: 0, A: 0 };
-    let score = 0;
-    list.forEach(e => { const v = votes[e.id]?.[me.id], k = markOf(e, me.id, v); c[k || 'A']++; score += scoreOf(e, me.id, v); });
-    const came = c.P + c.T;
+  const mine = new Set([me.id]);
+  const line = (label, from, to, want) => {
+    const { sessions } = buildSessions({ events, votes, rsvp, from, to, today });
+    if (!sessions.length) return '';
+    const [r] = tally(sessions, [me.id], {}, mine);
     return `<div class="py-2">
-      <div class="flex items-baseline justify-between gap-2"><span class="text-zinc-200">${esc(label)}</span><span class="text-white font-semibold">${fmtPts(score)}<span class="text-xs font-normal text-zinc-500"> / ${want} 分</span></span></div>
-      <div class="text-xs text-zinc-500 mt-0.5">出席 ${came} / ${list.length} 次（${Math.round(came / list.length * 100)}%）${c.T ? ` · 迟到或早退 ${c.T}` : ''} · 请假 ${c.L} · 缺席 ${c.A}</div>
+      <div class="flex items-baseline justify-between gap-2"><span class="text-zinc-200">${esc(label)}</span><span class="text-white font-semibold">${fmtPts(r.score)}<span class="text-xs font-normal text-zinc-500"> / ${want} 分</span></span></div>
+      <div class="text-xs text-zinc-500 mt-0.5">出席 ${r.att} / ${r.n} 次（${r.pct}%）${r.c.T ? ` · 迟到或早退 ${r.c.T}` : ''} · 请假 ${r.c.L} · 缺席 ${r.c.A}</div>
     </div>`;
   };
-  if (!evs.length) { $('my-att-list').textContent = '今年还没有点名记录。'; return; }
-  const quarters = [4, 3, 2, 1].map(n => ({ n, list: evs.filter(e => Math.floor((+e.date.slice(5, 7) - 1) / 3) + 1 === n) })).filter(q => q.list.length);
-  $('my-att-list').innerHTML = line(`今年 ${y}`, evs, need * 4) + quarters.map(q => line(`第 ${q.n} 季（${(q.n - 1) * 3 + 1}–${q.n * 3} 月）`, q.list, need)).join('');
+  const yearFrom = official && OFFICIAL_FROM > `${y}-01-01` ? OFFICIAL_FROM : `${y}-01-01`;
+  const year = line(`今年 ${y}`, yearFrom, `${y}-12-31`, need * 4);
+  if (!year) { $('my-att-list').textContent = '今年还没有该算的场次。'; return; }
+  const quarters = [4, 3, 2, 1].map(n => {
+    const m1 = (n - 1) * 3 + 1;
+    return line(`第 ${n} 季（${m1}–${n * 3} 月）`, `${y}-${pad(m1)}-01`, `${y}-${pad(n * 3)}-31`, need);
+  }).join('');
+  $('my-att-list').innerHTML = year + quarters;
 }
 
 // 我的测验：交过的看成绩（换手机也找得到），做到一半的接着做，有开给他的去做
