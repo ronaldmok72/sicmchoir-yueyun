@@ -72,12 +72,9 @@
       <div class="bg-white rounded-2xl border border-slate-200 p-3.5 text-sm space-y-2.5">
         <div class="flex flex-wrap gap-2">
           <select id="s-period" class="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white"></select>
-          <select id="s-kind" class="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white">
-            <option value="">弥撒 + 练歌 + 其他都算</option>
-            <option value="mass">只算弥撒</option>
-            <option value="practice">只算练歌</option>
-          </select>
+          <div class="border border-slate-200 bg-slate-100 text-slate-600 rounded-lg px-2.5 py-1.5">只算练歌（弥撒不算）</div>
         </div>
+        <div class="text-xs text-slate-400">口径：只算练歌，弥撒不算；点了名没被点到的人算进分母、当缺席；只有投票没点名的场次按 App 的「会来／不来」算；取消的场次不算。</div>
         <div class="flex flex-wrap items-center gap-2 text-slate-600">
           章程：每 3 个月要有
           <input id="s-need" type="number" min="1" max="60" class="w-16 border border-slate-300 rounded-lg px-2 py-1 text-center">
@@ -91,7 +88,7 @@
         <button id="s-csv" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm">⬇️ 下载 Excel 表（CSV）</button>
         <button id="s-copy" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-sm">复制成 WhatsApp 文字</button>
       </div>
-      <div class="text-xs text-slate-400 text-right">下载的表：一人一行，前面是总数，后面每一次点名一格（照上面选的时间、种类）。</div>
+      <div class="text-xs text-slate-400 text-right">下载的表：一人一行，前面是总数，后面每一场一格（照上面选的时间、种类）。</div>
     </section>
 
     <!-- 现场 QR：放在门口给大家扫 -->
