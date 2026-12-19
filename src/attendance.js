@@ -264,8 +264,8 @@ window.addEventListener('resize', () => { if (qrTimer) { qrObj = null; lastSlot 
 
 // ---------- 出席率 ----------
 // 口径（2026-12-16 Ronald 定，写在 attendance-scope.js）：
-//   算弥撒 + 练歌；有点名的场次以点名为准，没被点到名的人算进分母、当缺席；
-//   没有点名的场次（弥撒一向只按「会来／不来」）以投票为准；一场记录都没有的不算进分母，另外列出来提醒补点名。
+//   只算练歌（弥撒不算）；有点名的场次以点名为准，没被点到名的人算进分母、当缺席；
+//   没有点名的练歌场次以投票为准；一场记录都没有的不算进分母，另外列出来提醒补点名。
 // 每一段时间：from–to，要几个「3 个月」（算要出席几次）
 function periods() {
   const now = new Date();
@@ -375,7 +375,7 @@ $('s-copy').addEventListener('click', async () => {
   const s = lastStats; if (!s?.sessions.length) return;
   let t = `📊 *乐韵歌咏团出席率（只算练歌）*\n${s.p.label}（${dm(s.sessions[0].date)}–${dm(s.sessions.at(-1).date)}），算 ${s.sessions.length} 场`;
   if (TODAY < OFFICIAL_FROM) t += `\n（试行中，${OFFICIAL_TXT}起正式计算，现在的数字不作准）`;
-  t += `\n\n🏆 积分（出席次数）：\n${s.rows.map(r => `${s.rows.findIndex(x => x.score === r.score) + 1}. ${r.name} ${fmtPts(r.score)} 分（${r.att}/${r.sessions.length}，${r.pct}%）${r.ok ? ' ✅' : ''}`).join('\n')}`;
+  t += `\n\n🏆 积分（出席次数）：\n${s.rows.map(r => `${s.rows.findIndex(x => x.score === r.score) + 1}. ${r.name} ${fmtPts(r.score)} 分（${r.att}/${s.sessions.length}，${r.pct}%）${r.ok ? ' ✅' : ''}`).join('\n')}`;
   if (s.want) t += `\n\n✅ = 已经够 ${s.want} 分${s.p.q >= 4 ? '（一年 ' + s.want + ' 分可以提名、晋升）' : ''}`;
   t += `\n\n口径：只算练歌｜点了名没点到算缺席｜只有投票的场次按 App 会来／不来算｜取消的场次不算`;
   t += `\n积分：完整出席 1｜迟到、早退各扣 0.2｜只签到没签退 0.5｜请假 0.1｜缺席 0`;
