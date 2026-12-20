@@ -1,0 +1,44 @@
+name: JS syntax check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: node --check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: node --check every tracked .js file
+        shell: bash
+        run: |
+          set -uo pipefail
+          mapfile -t files < <(git ls-files '*.js' | grep -v -E '(^|/)(node_modules|vendor)/' || true)
+          echo "Checking ${#files[@]} JS file(s)"
+          fail=0
+          for f in "${files[@]}"; do
+            if node --check "$f" 2>/tmp/err; then
+              echo "ok   $f"
+            else
+              echo "::error file=$f::node --check failed"
+              cat /tmp/err
+              fail=1
+            fi
+          done
+          if [ "$fail" -ne 0 ]; then
+            echo "One or more files failed the syntax check."
+            exit 1
+          fi
+          echo "All JS files passed node --check."
