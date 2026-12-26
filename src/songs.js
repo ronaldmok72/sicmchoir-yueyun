@@ -35,7 +35,7 @@ async function load() {
     const m = d.data(), date = m.date || d.id;
     (m.slots || []).forEach(sl => (sl.songs || []).forEach(x => {
       if (!x.id || x.missing) return;
-      (use[x.id] ||= []).push({ date, label: sl.label || '' });
+      (use[x.id] ||= []).push({ mid: d.id, date, label: sl.label || '', note: x.note || '' });
     }));
   });
   songs = LIBRARY_DATA.filter(s => s?.id && s.imageUrl).map(s => {
@@ -46,6 +46,7 @@ async function load() {
       name: waTitle(s.title) || clean(s.title),
       letter: m ? m[1].toUpperCase() : /圣咏|答唱咏|继抒咏/.test(s.title) ? '咏' : '#',
       key: norm(s.title),
+      uses: u,          // 哪几台用过：{mid, date, label, note}（从排单点进来看谱时，把这一场的备注显示出来）
       next: u.filter(x => x.date >= TODAY),
       past: [...new Set(u.filter(x => x.date < TODAY).map(x => x.date))],
       practice: practice[s.id] || [],
@@ -189,7 +190,9 @@ function show(id, push = true) {
   zoom = 1; tx = 0; ty = 0; paint();
   const i = shown.findIndex(x => x.id === id);
   $('v-num').textContent = i >= 0 ? `${i + 1} / ${shown.length}` : '';
+  const note = massId ? (s.uses || []).find(u => u.mid === massId)?.note : '';   // 从排单点进来才有：这一首在这一场的备注
   $('v-info').textContent = [
+    note ? `✎ 这一场：${note}` : '',
     s.practice.length ? `📢 要练：${s.practice.join('、')}` : '',
     s.next.length ? `📅 接下来：${s.next.slice(0, 3).map(x => `${md(x.date)} ${x.label}`).join('、')}${s.next.length > 3 ? ` 等 ${s.next.length} 台` : ''}` : '',
     s.past.length ? `唱过 ${s.past.length} 次，上次 ${md(s.past.at(-1))}` : '',
@@ -325,6 +328,7 @@ window.addEventListener('resize', () => { if (open) { bounds(); paint(); } });
 
 // songs.html?ids=a,b,c#a：从主页／公告点进来，左右滑只在这几首里换
 const onlyIds = (new URLSearchParams(location.search).get('ids') || '').split(',').filter(Boolean);
+const massId = new URLSearchParams(location.search).get('m');   // 从排单点进来：哪一场（masses 的 id）
 function openFromHash(first) {
   const id = decodeURIComponent(location.hash.slice(1));
   if (!id || !songs.some(s => s.id === id)) return;

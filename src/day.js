@@ -14,7 +14,7 @@ import { CECILIA, bookName, loadPrayer } from "./prayer-common.js";
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // 点歌名 → 歌单目录的看谱（跟乐谱一样的操作），左右滑只在这一台的歌里换；没有歌 id 的才直接开图
-const scoreLink = (x, ids) => esc(x.id ? `songs.html?ids=${[...new Set(ids)].map(encodeURIComponent).join(',')}#${encodeURIComponent(x.id)}` : x.imageUrl);
+const scoreLink = (x, ids, mid) => esc(x.id ? `songs.html?ids=${[...new Set(ids)].map(encodeURIComponent).join(',')}${mid ? `&m=${encodeURIComponent(mid)}` : ''}#${encodeURIComponent(x.id)}` : x.imageUrl);   // mid = 哪一场（masses 的 id），看谱时用来显示这一场的备注
 const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const TODAY = iso(new Date());
@@ -325,7 +325,7 @@ function renderSongs(isStaff) {
   const ids = show.flatMap(s => s.songs).filter(x => x.id && !x.missing).map(x => x.id);
   const song = x => x.missing
     ? `<span class="text-amber-600">⚠ ${esc(waTitle(x.title))}<span class="text-xs">（还没有谱）</span></span>`
-    : `<a href="${scoreLink(x, ids)}" class="text-slate-800 hover:text-indigo-600 underline decoration-slate-200 underline-offset-4" title="${esc(x.title)}">${esc(waTitle(x.title))}</a>`;
+    : `<a href="${scoreLink(x, ids, m.id)}" class="text-slate-800 hover:text-indigo-600 underline decoration-slate-200 underline-offset-4" title="${esc(x.title)}">${esc(waTitle(x.title))}</a>`;
   $('songs').innerHTML = card('🎵 唱的歌', editLink(isStaff, 'mass.html')) + `
     ${m.setlistName ? '' : '<div class="text-xs text-amber-700 mb-2">还在排，可能会改</div>'}
     ${sets.length ? `<div class="text-sm mb-2"><span class="text-slate-500">弥撒曲：</span>${esc(sets.join('、'))}</div>` : ''}
@@ -426,7 +426,7 @@ function renderSpecials(isStaff) {
   const isMe0 = n => meM && findMember(n, [meM]) === meM;
   const sameName = n => meM && findMember(n, [meM], true) === meM;
   const ids = list.flatMap(w => (w.slots || []).flatMap(s => s.songs || [])).filter(x => x.id && !x.missing).map(x => x.id);
-  const song = x => `<a href="${scoreLink(x, ids)}" class="text-slate-800 hover:text-indigo-600 underline decoration-slate-200 underline-offset-4" title="${esc(x.title)}">${esc(waTitle(x.title))}</a>`;
+  const song = (x, w) => `<a href="${scoreLink(x, ids, w.id)}" class="text-slate-800 hover:text-indigo-600 underline decoration-slate-200 underline-offset-4" title="${esc(x.title)}">${esc(waTitle(x.title))}</a>`;
   box.innerHTML = list.map(w => {
     // 座位表加的 guest（Theresa Ng）不要因为第一个字一样就当成团员 Theresa 玉娥
     const guests = new Set((wseats[w.id]?.guests || []).map(g => String(g.name).toLowerCase()));
@@ -441,7 +441,7 @@ function renderSpecials(isStaff) {
         ${(w.slots || []).filter(s => s.songs?.length).map(s => `
           <div class="flex gap-3 py-2 text-sm">
             <div class="w-20 shrink-0 text-slate-500">${esc(s.label)}</div>
-            <div class="flex-1 min-w-0 space-y-0.5">${s.songs.map(x => `<div class="truncate">${song(x)}</div>`).join('')}</div>
+            <div class="flex-1 min-w-0 space-y-0.5">${s.songs.map(x => `<div class="truncate">${song(x, w)}</div>`).join('')}</div>
           </div>`).join('')}
       </div>
       ${w.setlistName ? `<a href="/?setlist=${encodeURIComponent(w.setlistName)}" class="mt-2 mb-3 block text-center rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 text-sm">🎼 打开乐谱（翻页看）</a>` : ''}

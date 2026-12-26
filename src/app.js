@@ -251,7 +251,7 @@ async function itemsFromMass(name) {
   const m = s?.docs[0]?.data();
   const items = [];
   (m?.slots || []).forEach(sl => (sl.songs || []).forEach(x => {
-    if (x.id && !x.missing && !items.some(i => i.id === x.id)) items.push({ id: x.id, order: items.length + 1, title: x.title, imageUrl: x.imageUrl });
+    if (x.id && !x.missing && !items.some(i => i.id === x.id)) items.push({ id: x.id, order: items.length + 1, title: x.title, imageUrl: x.imageUrl, ...(x.note ? { note: x.note } : {}) });
   }));
   return items.length ? items : null;
 }
@@ -349,7 +349,7 @@ async function refreshIfChanged(id) {
   try {
     const d = await getDoc(doc(db, 'setlists', id));
     const items = d.exists() ? d.data().items || [] : await itemsFromMass(id);
-    const key = l => JSON.stringify(l.map(x => [x.id, x.imageUrl]));
+    const key = l => JSON.stringify(l.map(x => [x.id, x.imageUrl, x.note || '']));   // 备注改了也算更新
     if (items?.length && key(items) !== key(PLAYLIST)) syncSelectedSetlist('排单有更新，已换成最新的');
   } catch (err) { console.warn('对排单失败', err); }   // 没网络就照手机里的
 }
@@ -439,6 +439,9 @@ function setupTools() {
 }
 
 
+// 左下角那行轨道标签：歌名后面接这一场的备注（排单里写的「从 verse 4 开始唱」）；没备注就跟以前一样
+const trackLabel = song => song.note ? `${song.title} · ${song.note}` : song.title;
+
 function loadSong(index) {
   if (!PLAYLIST || PLAYLIST.length === 0) return;
   const song = PLAYLIST[index];
@@ -454,8 +457,8 @@ function loadSong(index) {
   };
   imgEl.src = song.imageUrl;
 
-  // 👇 确保有这一行，每次翻页都会把新歌名写进左下角！
-  if(window.showToast) window.showToast(index, song.title);
+  // 👇 确保有这一行，每次翻页都会把新歌名写进左下角！（有备注就接在后面）
+  if(window.showToast) window.showToast(index, trackLabel(song));
 }
 
 
@@ -482,7 +485,7 @@ async function renameCurrentSong() {
   song.title = trimmed; // 本地立刻生效
 
   titleEl.textContent = `${currentIndex + 1}/${PLAYLIST.length} : ${song.title}`;
-  if (window.showToast) window.showToast(currentIndex, song.title);
+  if (window.showToast) window.showToast(currentIndex, trackLabel(song));
 
   // 更新离线缓存，就算不联网/直接refresh，改的名字也不会丢
   localStorage.setItem('offline_playlist', JSON.stringify(PLAYLIST));

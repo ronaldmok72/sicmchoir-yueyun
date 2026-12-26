@@ -518,7 +518,7 @@ async function save() {
     if (x.missing) { missing++; return; }   // 还没有谱的，乐谱里先跳过
     if (items.some(i => i.id === x.id && PAIR[s.key])) return;   // 同一张谱放了两个位置：乐谱只出现一次
     const lib = songById(x.id) || x;   // 用曲库最新的歌名和图片
-    items.push({ id: x.id, order: items.length + 1, title: lib.title, imageUrl: lib.imageUrl });
+    items.push({ id: x.id, order: items.length + 1, title: lib.title, imageUrl: lib.imageUrl, ...(x.note ? { note: x.note } : {}) });   // 这一场的备注跟着排单走，乐谱页左下角要显示
   }));
   if (!items.length) return alert('还没有选任何歌。');
   if (missing && !confirm(`有 ${missing} 首还没有谱（⚠），乐谱里会先跳过它们。继续保存？`)) return;
